@@ -61,7 +61,7 @@ export type CacheWarmPrepareResult =
   | {
       status: 'blocked'
       conversationKey: string
-      reason: 'not-found' | 'not-due' | 'content-changed' | 'max-refreshes-reached'
+      reason: 'not-found' | 'not-due' | 'stale' | 'content-changed' | 'max-refreshes-reached'
     }
 
 export interface CacheWarmCompleteInput {
@@ -99,6 +99,10 @@ export const DEFAULT_CACHE_WARM_POLICY: CacheWarmPolicy = {
   refreshAfterMs: 295_000, // 4:55
   maxRefreshes: 3
 }
+
+// Refuse late refreshes to avoid accidental cold-cache rewrites after long sleep/wake delays.
+// We schedule at 4:55 and allow up to 4s of timer jitter, keeping a 1s safety buffer.
+const WARM_REFRESH_LATE_GRACE_MS = 4_000
 
 /**
  * In-memory scheduler/state machine for Anthropic cache warming refreshes.
@@ -184,6 +188,10 @@ export class CacheWarmManager {
 
     if (input.now < tracked.nextRunAt) {
       return blocked(input.conversationKey, 'not-due')
+    }
+    if (input.now > tracked.nextRunAt + WARM_REFRESH_LATE_GRACE_MS) {
+      this.conversations.delete(input.conversationKey)
+      return blocked(input.conversationKey, 'stale')
     }
 
     const candidate = selectUnchangedCandidate(
