@@ -1,4 +1,4 @@
-import * as assert from 'node:assert/strict'
+import assert from 'node:assert/strict'
 import { InlineOpenDependencies, openInlineDocumentsIfNeeded } from '../../src/llm-chat.bkext/app/inline-opener'
 import { buildOutline } from './outline-builder'
 import { test } from './test-harness'

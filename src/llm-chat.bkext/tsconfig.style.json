@@ -1,5 +1,5 @@
 {
-  "extends": "../../api/style/tsconfig.json",
+  "extends": "../../node_modules/@bike-outliner/extension-kit/api/style/tsconfig.json",
   "include": ["./style/**/*"],
   "compilerOptions": {
     "resolveJsonModule": true,

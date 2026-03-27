@@ -54,7 +54,7 @@ async function sendMessageCommandAsync(context: CommandContext): Promise<void> {
       openInlineDocumentsIfNeeded(targetEditor, stopRow, originUrl, {
         canOpenURL,
         openUrl: (url) => {
-          new URL(url).open({ activates: false, promptsUserIfNeeded: false })
+          new URL(url).open({ activate: false, promptsUserIfNeeded: false })
         },
         isInlineDocumentOpen,
         getOpenDocumentRoot,
@@ -366,7 +366,7 @@ function getEditorDocumentFileUrl(editor: OutlineEditor): string | null {
 function restoreFrontmostDocument(fileUrl: string | null): void {
   if (!fileUrl) return
   try {
-    new URL(fileUrl).open({ activates: true, promptsUserIfNeeded: false })
+    new URL(fileUrl).open({ activate: true, promptsUserIfNeeded: false })
   } catch (error) {
     console.warn(`LLM Chat: Failed to restore frontmost document ${fileUrl}`, error)
   }

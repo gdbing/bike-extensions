@@ -1,4 +1,4 @@
-import * as assert from 'node:assert/strict'
+import assert from 'node:assert/strict'
 import { ModelDefinition } from '../../src/llm-chat.bkext/app/config'
 import { parseConversationSettings } from '../../src/llm-chat.bkext/app/settings-parser'
 import { buildOutline } from './outline-builder'

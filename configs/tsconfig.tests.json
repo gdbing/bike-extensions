@@ -1,0 +1,21 @@
+{
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "CommonJS",
+    "moduleResolution": "Node",
+    "rootDir": "..",
+    "strict": false,
+    "types": ["node"],
+    "noEmit": false,
+    "skipLibCheck": true,
+    "ignoreDeprecations": "6.0",
+    "noImplicitAny": false,
+    "noPropertyAccessFromIndexSignature": false
+  },
+  "include": [
+    "../src/llm-chat.bkext/app/**/*.ts",
+    "../tests/llm-chat/**/*.d.ts",
+    "../tests/llm-chat/**/*.ts"
+  ]
+}

@@ -1,4 +1,4 @@
 {
-  "extends": "../../api/dom/tsconfig.json",
+  "extends": "../../node_modules/@bike-outliner/extension-kit/api/dom/tsconfig.json",
   "include": ["./dom/**/*"]
 }

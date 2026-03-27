@@ -1,4 +1,4 @@
-import * as assert from 'node:assert/strict'
+import assert from 'node:assert/strict'
 import { ChatCommandContext, ChatCommandDependencies, getResponseMarkerText, runChatCommand } from '../../src/llm-chat.bkext/app/chat-command'
 import type { StreamOptions } from '../../src/llm-chat.bkext/app/providers/types'
 import { buildOutline } from './outline-builder'

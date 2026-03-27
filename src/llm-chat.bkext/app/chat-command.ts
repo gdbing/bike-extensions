@@ -1,4 +1,4 @@
-import type { Outline, OutlineEditor, Row, Selection } from 'bike/app'
+import type { Outline, OutlineEditor, Row, Selection, Window } from 'bike/app'
 import type { ExtensionConfig } from './config'
 import type { InlineResolver } from './inline-resolver'
 import type { CacheUsage, Message, StreamOptions } from './providers/types'
@@ -14,7 +14,7 @@ export type ChatCommandContext = {
   editor: OutlineEditor
   selection: Selection
   originDocumentFileUrl: string | null
-  statusWindow?: unknown
+  statusWindow?: Window
   inlineResolver?: InlineResolver
 }
 
@@ -38,9 +38,9 @@ export type ChatCommandDependencies = {
     markerText?: string
   ) => Promise<void>
   insertStaticResponse: (outline: Outline, afterRow: Row, text: string, markerText?: string) => void
-  resetStatus: (window?: unknown) => void
+  resetStatus: (window?: Window) => void
   updateCacheStatus: (
-    window: unknown | undefined,
+    window: Window | undefined,
     data: {
       cacheReadTokens: number
       cacheWriteTokens: number

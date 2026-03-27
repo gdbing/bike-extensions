@@ -345,11 +345,11 @@ export function parseInlineMarkdownTokens(input: string): {
 
   let index = 0
   while (index < input.length) {
-    if (active.code !== null) {
+    if (active['code'] !== null) {
       if (input[index] === '`') {
         deleteRanges.push({ start: index, end: index + 1 })
-        const start = active.code
-        active.code = null
+        const start = active['code']
+        active['code'] = null
         if (start !== null) {
           runs.push({ start, end: output.length, name: 'code' })
         }
@@ -361,28 +361,31 @@ export function parseInlineMarkdownTokens(input: string): {
       continue
     }
 
-    if (input.startsWith('**', index) && (active.strong !== null || hasClosing('**', index + 2))) {
+    if (
+      input.startsWith('**', index) &&
+      (active['strong'] !== null || hasClosing('**', index + 2))
+    ) {
       deleteRanges.push({ start: index, end: index + 2 })
       toggleInline(active, runs, 'strong', output.length)
       index += 2
       continue
     }
 
-    if (input[index] === '*' && (active.em !== null || hasClosing('*', index + 1))) {
+    if (input[index] === '*' && (active['em'] !== null || hasClosing('*', index + 1))) {
       deleteRanges.push({ start: index, end: index + 1 })
       toggleInline(active, runs, 'em', output.length)
       index += 1
       continue
     }
 
-    if (input.startsWith('~~', index) && (active.s !== null || hasClosing('~~', index + 2))) {
+    if (input.startsWith('~~', index) && (active['s'] !== null || hasClosing('~~', index + 2))) {
       deleteRanges.push({ start: index, end: index + 2 })
       toggleInline(active, runs, 's', output.length)
       index += 2
       continue
     }
 
-    if (input[index] === '`' && (active.code !== null || hasClosing('`', index + 1))) {
+    if (input[index] === '`' && (active['code'] !== null || hasClosing('`', index + 1))) {
       deleteRanges.push({ start: index, end: index + 1 })
       toggleInline(active, runs, 'code', output.length)
       index += 1

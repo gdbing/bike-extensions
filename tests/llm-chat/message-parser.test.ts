@@ -1,4 +1,4 @@
-import * as assert from 'node:assert/strict'
+import assert from 'node:assert/strict'
 import { parseMessages } from '../../src/llm-chat.bkext/app/message-parser'
 import { BuildResult, buildOutline } from './outline-builder'
 import { test } from './test-harness'

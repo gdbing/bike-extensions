@@ -1,4 +1,4 @@
-import * as assert from 'node:assert/strict'
+import assert from 'node:assert/strict'
 import type { AttributedString } from 'bike/app'
 import { attributedTextToMarkdown } from '../../src/llm-chat.bkext/app/markdown'
 import { test } from './test-harness'

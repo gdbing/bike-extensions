@@ -1,4 +1,4 @@
-import * as assert from 'node:assert/strict'
+import assert from 'node:assert/strict'
 import { insertStaticResponse, streamResponseToOutline } from '../../src/llm-chat.bkext/app/response-inserter'
 import { FakeOutline, FakeRow, createRow } from './response-outline'
 import { test } from './test-harness'

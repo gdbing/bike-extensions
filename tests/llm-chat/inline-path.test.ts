@@ -1,4 +1,4 @@
-import * as assert from 'node:assert/strict'
+import assert from 'node:assert/strict'
 import { resolveRelativeFileUrl } from '../../src/llm-chat.bkext/app/inline-path'
 import { test } from './test-harness'
 

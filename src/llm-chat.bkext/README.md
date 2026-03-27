@@ -179,5 +179,5 @@ This polling design exists because the Bike extension runtime did not expose `Re
 ## Testing
 
 ```bash
-npm run test:llm-chat
+npm test
 ```

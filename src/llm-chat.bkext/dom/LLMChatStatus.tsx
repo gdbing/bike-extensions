@@ -1,4 +1,4 @@
-import { DOMExtensionContext } from 'bike/dom'
+import { DOMExtensionContext, Message } from 'bike/dom'
 import { createRoot } from 'react-dom/client'
 import { useEffect, useMemo, useState } from 'react'
 
@@ -11,6 +11,8 @@ type StatusState =
       ttlSeconds: number
       startedAt: number
     }
+
+type StatusMessage = { type: 'llm-cache-status' } & StatusState
 
 export async function activate(context: DOMExtensionContext) {
   const root = createRoot(context.element)
@@ -26,8 +28,8 @@ const LLMChatStatus: React.FC<LLMChatStatusProps> = ({ context }) => {
   const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null)
 
   useEffect(() => {
-    context.onmessage = (message: StatusState) => {
-      setStatus(message ?? { state: 'idle' })
+    context.onmessage = (message: Message) => {
+      setStatus(toStatusState(message))
     }
   }, [context])
 
@@ -173,4 +175,23 @@ const labelStyle: React.CSSProperties = {
 const valueStyle: React.CSSProperties = {
   fontWeight: 600,
   color: 'var(--llm-cache-title)'
+}
+
+function toStatusState(message: Message): StatusState {
+  if (message.type !== 'llm-cache-status') {
+    return { state: 'idle' }
+  }
+
+  const statusMessage = message as StatusMessage
+  if (statusMessage.state === 'active') {
+    return {
+      state: 'active',
+      cacheReadTokens: Number(statusMessage.cacheReadTokens ?? 0),
+      cacheWriteTokens: Number(statusMessage.cacheWriteTokens ?? 0),
+      ttlSeconds: Number(statusMessage.ttlSeconds ?? 0),
+      startedAt: Number(statusMessage.startedAt ?? Date.now())
+    }
+  }
+
+  return { state: 'idle' }
 }

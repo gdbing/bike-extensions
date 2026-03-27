@@ -1,4 +1,4 @@
-import * as assert from 'node:assert/strict'
+import assert from 'node:assert/strict'
 import { buildCacheWarmCandidates, buildCandidateFingerprintMap } from '../../src/llm-chat.bkext/app/cache-warm-candidates'
 import { WARM_REQUEST_MAX_TOKENS } from '../../src/llm-chat.bkext/app/cache-warm-manager'
 import type { Message } from '../../src/llm-chat.bkext/app/providers/types'

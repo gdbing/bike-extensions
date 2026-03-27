@@ -84,23 +84,23 @@ export async function* streamCompletion(
   }
 
   if (model) {
-    startPayload.model = model
+    startPayload['model'] = model
   }
 
   if (typeof maxTokens === 'number') {
-    startPayload.maxTokens = maxTokens
+    startPayload['maxTokens'] = maxTokens
   }
 
   if (typeof temperature === 'number') {
-    startPayload.temperature = temperature
+    startPayload['temperature'] = temperature
   }
 
   if (provider) {
-    startPayload.provider = provider
+    startPayload['provider'] = provider
   }
 
   if (reasoningEffort) {
-    startPayload.reasoningEffort = reasoningEffort
+    startPayload['reasoningEffort'] = reasoningEffort
   }
 
   const startResponse = await fetch(getChatEndpoint(), {

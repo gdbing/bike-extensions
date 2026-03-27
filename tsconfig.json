@@ -10,6 +10,9 @@
     },
     {
       "path": "./configs/tsconfig.style.json"
+    },
+    {
+      "path": "./configs/tsconfig.tests.json"
     }
   ]
 }

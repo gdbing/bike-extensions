@@ -1,4 +1,4 @@
-import * as assert from 'node:assert/strict'
+import assert from 'node:assert/strict'
 import { collectInlineReferences } from '../../src/llm-chat.bkext/app/inline-resolver'
 import { test } from './test-harness'
 

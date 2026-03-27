@@ -121,7 +121,7 @@ function parseMessagesInternal(
         return `${index}. ${text}`
       }
       case 'task': {
-        const isDone = typeof row.attributes?.done === 'string'
+        const isDone = typeof row.attributes?.['done'] === 'string'
         return `${isDone ? '[x]' : '[ ]'} ${text}`
       }
       default:

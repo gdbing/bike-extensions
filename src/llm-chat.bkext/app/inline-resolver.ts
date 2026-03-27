@@ -87,7 +87,11 @@ function getFileUrlCandidates(reference: InlineReference, baseFileUrl: string | 
 
 function getFirstLinkURL(text: {
   string: string
-  attributeAt?: (name: string, index: number, affinity?: 'upstream' | 'downstream') => string | null
+  attributeAt?: (
+    name: string,
+    index: number,
+    affinity?: 'upstream' | 'downstream'
+  ) => string | null | undefined
 }): string | null {
   if (typeof text.attributeAt !== 'function') return null
   const length = text.string.length

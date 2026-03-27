@@ -1,4 +1,4 @@
-import * as assert from 'node:assert/strict'
+import assert from 'node:assert/strict'
 import { applyDefaultSystemMessage } from '../../src/llm-chat.bkext/app/system-message'
 import { test } from './test-harness'
 
