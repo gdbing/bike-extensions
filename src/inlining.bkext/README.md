@@ -46,7 +46,7 @@ in either location propagate to the other (most-recent edit wins if both change)
 ## Testing
 
 - Unit tests live in `tests/inlining`.
-- Run `npm run test:inlining`.
+- Run `npm test`.
 
 ## Manual Smoke Test (Bike Evaluate)
 
