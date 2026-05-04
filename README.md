@@ -1,0 +1,75 @@
+# Bike LLM Chat
+
+Bike LLM Chat is an experimental Bike 2 extension for using an outline as an LLM chat transcript.
+
+This repository is currently being updated for the latest Bike extension API. The main goal is to preserve the core chat loop while simplifying the implementation and reconsidering supporting features.
+
+## Project Priorities
+
+1. Maintain core functionality.
+2. Update to the latest `@bike-outliner/extension-kit`.
+3. Reduce the size and complexity of the codebase.
+4. Maintain, update, or improve current supporting features where they still justify their complexity.
+
+These priorities are intentional. Supporting features can be changed, deferred, or removed when that helps preserve the core workflow or simplify the project.
+
+## Core Functionality
+
+Bike LLM Chat turns the current Bike outline context into an LLM conversation.
+
+When the user invokes the chat command, the extension:
+
+1. Finds the active conversation in the current Bike document.
+2. Parses outline rows into ordered user, assistant, and system messages.
+3. Sends those messages to a configured LLM provider.
+4. Streams the provider response back into the outline.
+5. Inserts the response as a new assistant message without disrupting the existing document structure.
+
+This is the feature that should remain reliable through API migrations and refactors.
+
+## Supporting Features
+
+Everything outside the core chat loop is supporting functionality. Current examples include:
+
+- `config.json` based settings.
+- The local Python proxy server.
+- LaunchAgent scripts for the proxy.
+- Multiple provider support.
+- Model aliases and per-conversation configuration markers.
+- Inline document expansion.
+- Prompt cache warming.
+- Inspector status UI.
+- Marker styling.
+- Convenience commands and default keybindings.
+
+These features may still be valuable, but they are not the core contract. They can be redesigned, simplified, or cut if doing so makes the extension easier to keep working with Bike 2.
+
+## Current Architecture
+
+The current implementation has three main pieces:
+
+- A Bike app extension in `src/llm-chat.bkext/app`.
+- DOM and style extension code in `src/llm-chat.bkext/dom` and `src/llm-chat.bkext/style`.
+- A local Python proxy in `src/llm-chat.bkext/proxy` that talks to provider APIs and streams chunks back to the Bike extension.
+
+Detailed user-facing setup and behavior notes currently live in `src/llm-chat.bkext/README.md`.
+
+## Development
+
+Install dependencies:
+
+```bash
+npm install
+```
+
+Run tests:
+
+```bash
+npm test
+```
+
+Build the extension:
+
+```bash
+npm run build
+```
