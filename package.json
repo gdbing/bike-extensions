@@ -5,7 +5,9 @@
   "scripts": {
     "build": "bike-ext build llm-chat",
     "typecheck": "tsc --noEmit --project src/llm-chat.bkext/tsconfig.app.json && tsc --noEmit --project src/llm-chat.bkext/tsconfig.dom.json && tsc --noEmit --project src/llm-chat.bkext/tsconfig.style.json",
-    "test": "tsc --project configs/tsconfig.tests.json --outDir out/tests/llm-chat && node out/tests/llm-chat/tests/llm-chat/run-tests.js && python3 src/llm-chat.bkext/proxy/providers_test.py"
+    "test": "tsc --project configs/tsconfig.tests.json --outDir out/tests/llm-chat && node out/tests/llm-chat/tests/llm-chat/run-tests.js && python3 src/llm-chat.bkext/proxy/providers_test.py",
+    "build:install": "bike-ext build llm-chat --install",
+    "watch": "bike-ext watch llm-chat --install"
   },
   "keywords": [],
   "author": "",
