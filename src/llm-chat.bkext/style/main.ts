@@ -60,7 +60,7 @@ style.layer('row-formatting', (row, run, caret, viewport, include) => {
       background.y = layout.top
       background.width = layout.width
       background.height = layout.height
-      background.color = Color.systemGray().withAlpha(0.2)
+      background.color = Color.systemGray().alphaSet(0.2)
       background.zPosition = -1
       background.corners.radius = 3
       background.mergable = true
@@ -68,7 +68,7 @@ style.layer('row-formatting', (row, run, caret, viewport, include) => {
   })
 
   row('.note', (context, rowStyle) => {
-    rowStyle.text.color = rowStyle.text.color.withAlpha(0.5)
+    rowStyle.text.color = rowStyle.text.color.alphaSet(0.5)
   })
 
   const defaultColor = resolveColor('default')
@@ -118,7 +118,7 @@ style.layer('run-formatting', (row, run, caret, viewport, include) => {
       background.y = layout.top
       background.width = layout.width
       background.height = layout.height
-      background.color = Color.systemGray().withAlpha(0.2)
+      background.color = Color.systemGray().alphaSet(0.2)
       background.zPosition = -1
       background.corners.radius = 3
       background.mergable = true

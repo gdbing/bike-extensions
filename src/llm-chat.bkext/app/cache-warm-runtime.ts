@@ -7,8 +7,8 @@ type TimerHandle = ReturnType<typeof setTimeout>
 export interface CacheWarmRuntimeTarget {
   conversationKey: string
   documentFileUrl: string | null
-  outlineRootId: string
-  stopMarkerRowId: string
+  outlineRootId: number | string
+  stopMarkerRowId: number | string
 }
 
 export interface CacheWarmRuntimeObservation {

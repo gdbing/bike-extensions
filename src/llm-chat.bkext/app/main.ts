@@ -272,7 +272,7 @@ export async function activate(context: AppExtensionContext) {
           }
           return
         case 'siblingsMoved': {
-          const seenRowIds = new Set<string>()
+          const seenRowIds = new Set<number>()
           for (const row of change.oldSiblings) {
             if (seenRowIds.has(row.id)) continue
             seenRowIds.add(row.id)
@@ -517,10 +517,10 @@ function getCacheWarmRoot(target: CacheWarmRuntimeTarget): Row | null {
   return null
 }
 
-function findRowById(root: Row, rowId: string): Row | null {
+function findRowById(root: Row, rowId: number | string): Row | null {
   let row: Row | undefined = root.firstChild
   while (row) {
-    if (row.id === rowId) return row
+    if (row.id === rowId || row.persistentId === rowId) return row
     row = row.nextInOutline
   }
   return null
