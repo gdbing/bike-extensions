@@ -15,6 +15,8 @@ import { registerStatusInspector, resetStatus, updateCacheStatus } from './statu
 import { applyDefaultSystemMessage } from './system-message'
 import { runChatCommand, getResponseMarkerText } from './chat-command'
 import { openInlineDocumentsIfNeeded } from './inline-opener'
+import type { RowIdentity } from './row-identity'
+import { rowMatchesIdentity, stableRowIdentity } from './row-identity'
 import { buildCacheWarmCandidates, WarmRequestOptions } from './cache-warm-candidates'
 import {
   CacheWarmRuntime,
@@ -82,8 +84,8 @@ async function sendMessageCommandAsync(context: CommandContext): Promise<void> {
         {
           conversationKey,
           documentFileUrl: originDocumentFileUrl,
-          outlineRootId: editor.outline.root.id,
-          stopMarkerRowId: stopMarkerRow.id
+          outlineRootId: stableRowIdentity(editor.outline.root),
+          stopMarkerRowId: stableRowIdentity(stopMarkerRow)
         },
         {
           observedAt: requestStartedAt,
@@ -430,8 +432,8 @@ function getConversationKey(
   stopMarkerRow: Row,
   originDocumentFileUrl: string | null
 ): string {
-  const documentKey = originDocumentFileUrl ?? `outline:${editor.outline.root.id}`
-  return `${documentKey}::${stopMarkerRow.id}`
+  const documentKey = originDocumentFileUrl ?? `outline:${stableRowIdentity(editor.outline.root)}`
+  return `${documentKey}::${stableRowIdentity(stopMarkerRow)}`
 }
 
 function resolveWarmRequestOptions(
@@ -508,7 +510,7 @@ function getCacheWarmRoot(target: CacheWarmRuntimeTarget): Row | null {
     for (const window of doc.windows) {
       const editor = window.currentOutlineEditor
       if (!editor) continue
-      if (editor.outline.root.id === target.outlineRootId) {
+      if (rowMatchesIdentity(editor.outline.root, target.outlineRootId)) {
         return editor.outline.root
       }
     }
@@ -517,10 +519,10 @@ function getCacheWarmRoot(target: CacheWarmRuntimeTarget): Row | null {
   return null
 }
 
-function findRowById(root: Row, rowId: number | string): Row | null {
+function findRowById(root: Row, rowId: RowIdentity): Row | null {
   let row: Row | undefined = root.firstChild
   while (row) {
-    if (row.id === rowId || row.persistentId === rowId) return row
+    if (rowMatchesIdentity(row, rowId)) return row
     row = row.nextInOutline
   }
   return null

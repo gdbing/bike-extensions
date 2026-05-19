@@ -24,6 +24,7 @@ async function main(): Promise<void> {
   await import('./config.test')
   await import('./command-flow.test')
   await import('./provider-client.test')
+  await import('./row-identity.test')
   await import('./inline-opener.test')
   await import('./inline-resolver.test')
   await import('./inline-path.test')

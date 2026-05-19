@@ -1,14 +1,15 @@
 import { CacheWarmCandidate, CacheWarmManager, CacheWarmRequest } from './cache-warm-manager'
 import { buildCandidateFingerprintMap } from './cache-warm-candidates'
 import type { CacheUsage } from './providers/types'
+import type { RowIdentity } from './row-identity'
 
 type TimerHandle = ReturnType<typeof setTimeout>
 
 export interface CacheWarmRuntimeTarget {
   conversationKey: string
   documentFileUrl: string | null
-  outlineRootId: number | string
-  stopMarkerRowId: number | string
+  outlineRootId: RowIdentity
+  stopMarkerRowId: RowIdentity
 }
 
 export interface CacheWarmRuntimeObservation {
