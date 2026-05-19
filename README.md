@@ -54,6 +54,40 @@ The current implementation has three main pieces:
 
 Detailed user-facing setup and behavior notes currently live in `src/llm-chat.bkext/README.md`.
 
+## Provider Architecture Direction
+
+Keep the local Python proxy as the provider and streaming boundary for now. The
+Bike app extension should continue to own outline parsing, conversation settings,
+response insertion, and polling the local proxy. The proxy should continue to own
+provider API keys, provider-specific request formatting, provider streaming, and
+chunk/session state.
+
+This is a conservative decision based on the current Bike extension API and the
+existing implementation:
+
+- The local `@bike-outliner/extension-kit` fetch type exposes `text()` and
+  `json()`, but not a `ReadableStream`/response body API for incremental provider
+  streaming from the extension.
+- The proxy already bridges provider streaming into the extension's polling
+  model and carries usage metadata needed by cache status and cache warming.
+- The proxy handles API keys through the `llm` CLI or environment variables,
+  avoiding an immediate keychain/settings migration for provider secrets.
+- Provider-specific behavior is non-trivial: Anthropic system prompts and prompt
+  caching, OpenAI Responses API shape, OpenRouter routing, SSE parsing, errors,
+  and usage propagation all live behind this boundary.
+
+Near-term simplification should tighten this boundary rather than remove it:
+
+- Treat `config.json` as extension defaults plus proxy bootstrap configuration.
+- Move user-facing app preferences into Bike settings/defaults incrementally,
+  with the app sending resolved request options to the proxy.
+- Keep proxy-owned settings focused on host/port, key lookup, provider registry,
+  and safe request fallbacks.
+- Do not start a direct-provider rewrite unless a small spike first proves that
+  Bike fetch can consume provider streams incrementally and that key storage,
+  host permissions, provider request shaping, and error reporting remain simpler
+  than the proxy path.
+
 ## Development
 
 Install dependencies:
