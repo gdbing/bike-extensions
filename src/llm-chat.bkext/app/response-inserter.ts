@@ -91,7 +91,7 @@ export async function streamResponseToOutline(
         currentRowContent += buffer
         const targetRow = streamRows.current
         outline.transaction({ animate: 'none' }, () => {
-          targetRow.text.replace([0, targetRow.text.string.length], currentRowContent)
+          replaceText(targetRow.text, [0, targetRow.text.string.length], currentRowContent)
         })
         buffer = ''
       }
@@ -145,11 +145,11 @@ function finalizeLine(
 
   outline.transaction({ animate: 'none' }, () => {
     if (row.text.string !== rawLine) {
-      row.text.replace([0, row.text.string.length], rawLine)
+      replaceText(row.text, [0, row.text.string.length], rawLine)
     }
 
     if (indentLength > 0) {
-      row.text.replace([0, indentLength], '')
+      replaceText(row.text, [0, indentLength], '')
     }
 
     if (trimmed.startsWith('```')) {
@@ -248,7 +248,7 @@ function applyDeleteRanges(text: Row['text'], ranges: TextDeleteRange[]): void {
   })
   for (const range of ordered) {
     if (range.end <= range.start) continue
-    text.replace([range.start, range.end], '')
+    replaceText(text, [range.start, range.end], '')
   }
 }
 
@@ -291,8 +291,43 @@ function insertParsedRows(
 function applyTextRuns(text: Row['text'], runs: TextAttributeRun[]): void {
   for (const run of runs) {
     if (run.end <= run.start) continue
-    text.addAttribute(run.name, run.value ?? '', [run.start, run.end])
+    text.addAttribute(run.name, run.value ?? '', toTextRange(text.string, [run.start, run.end]))
   }
+}
+
+function replaceText(
+  text: Row['text'],
+  range: [number, number],
+  value: string
+): void {
+  text.replace(toTextRange(text.string, range), value)
+}
+
+function toTextRange(value: string, range: [number, number]): [number, number] {
+  return [
+    stringOffsetToTextOffset(value, range[0]),
+    stringOffsetToTextOffset(value, range[1])
+  ]
+}
+
+function stringOffsetToTextOffset(value: string, offset: number): number {
+  const clamped = Math.max(0, Math.min(offset, value.length))
+  return splitTextCharacters(value.slice(0, clamped)).length
+}
+
+function splitTextCharacters(value: string): string[] {
+  const Segmenter = (Intl as typeof Intl & {
+    Segmenter?: new (
+      locale: string | undefined,
+      options: { granularity: 'grapheme' }
+    ) => { segment(input: string): Iterable<{ segment: string }> }
+  }).Segmenter
+
+  if (!Segmenter) return Array.from(value)
+  return Array.from(
+    new Segmenter(undefined, { granularity: 'grapheme' }).segment(value),
+    part => part.segment
+  )
 }
 
 function removeMarkerIfEmpty(outline: Outline, markerRow: Row): void {

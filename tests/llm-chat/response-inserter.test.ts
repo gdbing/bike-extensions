@@ -265,6 +265,43 @@ test('streamResponseToOutline converts markdown rows and inline formatting', asy
   assertAttribute(row, 'Bold', 'strong')
 })
 
+test('streamResponseToOutline formats markdown after emoji without invalid text ranges', async () => {
+  const userRow = createRow('<user>')
+  const outline = new FakeOutline([userRow])
+
+  await streamResponseToOutline(
+    outline as any,
+    userRow as any,
+    makeTokenStream('The **Irish Wolfhound** 🇮🇪🐺 is bigger than the **Great Dane**')
+  )
+
+  const assistantRow = outline.root.children[1]
+  const [row] = assistantRow.children
+
+  assert.equal(row.text.string, 'The Irish Wolfhound 🇮🇪🐺 is bigger than the Great Dane')
+  assertAttribute(row, 'Irish Wolfhound', 'strong')
+  assertAttribute(row, 'Great Dane', 'strong')
+})
+
+test('streamResponseToOutline formats list markdown with flags after marker deletion', async () => {
+  const userRow = createRow('<user>')
+  const outline = new FakeOutline([userRow])
+
+  await streamResponseToOutline(
+    outline as any,
+    userRow as any,
+    makeTokenStream('*   **Tallest:** The **Irish Wolfhound** 🇮🇪🐺. They are giants! 📏')
+  )
+
+  const assistantRow = outline.root.children[1]
+  const [row] = assistantRow.children
+
+  assert.equal(row.type, 'unordered')
+  assert.equal(row.text.string, 'Tallest: The Irish Wolfhound 🇮🇪🐺. They are giants! 📏')
+  assertAttribute(row, 'Tallest:', 'strong')
+  assertAttribute(row, 'Irish Wolfhound', 'strong')
+})
+
 test('streamResponseToOutline removes fenced code rows and marks code lines', async () => {
   const userRow = createRow('<user>')
   const outline = new FakeOutline([userRow])

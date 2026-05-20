@@ -154,23 +154,24 @@ export function createRow(
     string: text,
     replace(_range, value) {
       const range = _range ?? [0, fakeText.string.length]
-      const start = Math.max(0, Math.min(range[0], fakeText.string.length))
-      const end = Math.max(start, Math.min(range[1], fakeText.string.length))
+      const [start, end] = textRangeToStringRange(fakeText.string, range)
       fakeText.string = fakeText.string.slice(0, start) + value + fakeText.string.slice(end)
       attributeRuns.length = 0
     },
     attributeAt(name, index) {
       if (index < 0 || index >= fakeText.string.length) return null
+      const textIndex = stringOffsetToTextOffset(fakeText.string, index)
       const match = attributeRuns.find(
-        run => run.name === name && index >= run.start && index < run.end
+        run => run.name === name && textIndex >= run.start && textIndex < run.end
       )
       return match ? match.value : null
     },
     attributesAt(index) {
       if (index < 0 || index >= fakeText.string.length) return {}
+      const textIndex = stringOffsetToTextOffset(fakeText.string, index)
       const attributes: Record<string, string> = {}
       for (const run of attributeRuns) {
-        if (index >= run.start && index < run.end) {
+        if (textIndex >= run.start && textIndex < run.end) {
           attributes[run.name] = run.value
         }
       }
@@ -216,4 +217,41 @@ export function createRow(
       delete attributes[key]
     }
   }
+}
+
+function textRangeToStringRange(value: string, range: [number, number]): [number, number] {
+  const characters = splitTextCharacters(value)
+  const textLength = characters.length
+  const startTextOffset = Math.max(0, Math.min(range[0], textLength))
+  const endTextOffset = Math.max(startTextOffset, Math.min(range[1], textLength))
+  return [
+    textOffsetToStringOffset(characters, startTextOffset),
+    textOffsetToStringOffset(characters, endTextOffset)
+  ]
+}
+
+function textOffsetToStringOffset(characters: string[], offset: number): number {
+  return characters
+    .slice(0, offset)
+    .join('').length
+}
+
+function stringOffsetToTextOffset(value: string, offset: number): number {
+  const clamped = Math.max(0, Math.min(offset, value.length))
+  return splitTextCharacters(value.slice(0, clamped)).length
+}
+
+function splitTextCharacters(value: string): string[] {
+  const Segmenter = (Intl as typeof Intl & {
+    Segmenter?: new (
+      locale: string | undefined,
+      options: { granularity: 'grapheme' }
+    ) => { segment(input: string): Iterable<{ segment: string }> }
+  }).Segmenter
+
+  if (!Segmenter) return Array.from(value)
+  return Array.from(
+    new Segmenter(undefined, { granularity: 'grapheme' }).segment(value),
+    part => part.segment
+  )
 }
