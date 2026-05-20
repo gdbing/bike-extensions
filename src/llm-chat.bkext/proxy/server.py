@@ -118,6 +118,11 @@ CLEANUP_INTERVAL_SECONDS = 60
 # Default model settings
 DEFAULT_MODEL = REQUEST_DEFAULTS["model"]
 DEFAULT_MAX_TOKENS = REQUEST_DEFAULTS["maxTokens"]
+MODEL_PROVIDERS = {
+    model["name"].lower(): model["provider"]
+    for model in CONFIG.get("models", [])
+    if _is_non_empty_string(model.get("name")) and _is_non_empty_string(model.get("provider"))
+}
 
 
 def get_api_key(provider: str) -> Optional[str]:
@@ -162,8 +167,12 @@ def get_api_key(provider: str) -> Optional[str]:
 
 
 def get_provider_for_model(model: str) -> str:
-    """Determine the provider based on model name."""
+    """Determine the provider based on the configured model registry."""
     model_lower = model.lower()
+    configured_provider = MODEL_PROVIDERS.get(model_lower)
+    if configured_provider:
+        return configured_provider
+
     if "claude" in model_lower or "haiku" in model_lower or "sonnet" in model_lower or "opus" in model_lower:
         return "anthropic"
     elif "gpt" in model_lower or "o1" in model_lower:

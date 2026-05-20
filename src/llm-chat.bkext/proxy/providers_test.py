@@ -1,6 +1,7 @@
 import unittest
 
 from providers import AnthropicProvider, OpenAIProvider, OpenRouterProvider, merge_same_role_runs
+from server import get_provider_for_model
 
 
 class MergeSameRoleRunsTests(unittest.TestCase):
@@ -39,6 +40,15 @@ class MergeSameRoleRunsTests(unittest.TestCase):
                 {"role": "assistant", "content": "Hi"},
             ],
         )
+
+
+class ProviderRoutingTests(unittest.TestCase):
+    def test_uses_configured_provider_for_openrouter_model(self) -> None:
+        self.assertEqual(get_provider_for_model("moonshotai/kimi-k2-0905"), "openrouter")
+
+    def test_preserves_legacy_heuristic_fallback_for_unconfigured_models(self) -> None:
+        self.assertEqual(get_provider_for_model("claude-test-model"), "anthropic")
+        self.assertEqual(get_provider_for_model("gpt-test-model"), "openai")
 
 
 class OpenAIProviderTests(unittest.TestCase):
