@@ -1,5 +1,8 @@
 declare function require(path: string): any
 
+import type { JSONStore } from 'bike/app'
+import { createEffectiveConfig } from './user-settings'
+
 export interface ModelDefinition {
   name: string
   provider: ProviderName
@@ -166,12 +169,16 @@ export function getHealthEndpoint(): string {
 }
 
 export function getConfig(): ExtensionConfig {
+  return createEffectiveConfig(getBundledConfig(), getBikeDefaultsStore())
+}
+
+export function getBundledConfig(): ExtensionConfig {
   if (cachedConfig) return cachedConfig
   if (cachedError) throw cachedError
 
   try {
     assertConfig(rawConfig)
-    const config = rawConfig as ExtensionConfig
+    const config = normalizeConfig(rawConfig as ExtensionConfig)
     if (!isHostAllowedByManifest(config.server)) {
       const target = `${config.server.protocol}://${config.server.host}:${config.server.port}`
       throw new Error(
@@ -184,4 +191,34 @@ export function getConfig(): ExtensionConfig {
     cachedError = error instanceof Error ? error : new Error(String(error))
     throw cachedError
   }
+}
+
+function normalizeConfig(config: ExtensionConfig): ExtensionConfig {
+  if (config.defaultSystemMessage === undefined) return config
+
+  return {
+    ...config,
+    defaultSystemMessage: decodeConfigText(config.defaultSystemMessage)
+  }
+}
+
+function decodeConfigText(value: string): string {
+  return value
+    .replace(/\\r/g, '\r')
+    .replace(/\\n/g, '\n')
+}
+
+function getBikeDefaultsStore(): Pick<JSONStore, 'get'> | undefined {
+  try {
+    if (typeof bike !== 'undefined') {
+      return bike.defaults
+    }
+  } catch {
+    // Test and bootstrap environments may not expose the Bike global.
+  }
+
+  const globalWithBike = globalThis as typeof globalThis & {
+    bike?: { defaults?: JSONStore }
+  }
+  return globalWithBike.bike?.defaults
 }

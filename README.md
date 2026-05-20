@@ -31,7 +31,7 @@ This is the feature that should remain reliable through API migrations and refac
 
 Everything outside the core chat loop is supporting functionality. Current examples include:
 
-- `config.json` based settings.
+- `config.json` defaults/proxy bootstrap plus Bike Settings user overrides.
 - The local Python proxy server.
 - LaunchAgent scripts for the proxy.
 - Multiple provider support.

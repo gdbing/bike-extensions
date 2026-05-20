@@ -78,3 +78,67 @@ test('streamCompletion posts the resolved provider request to the proxy', async 
   })
   assert.deepEqual(statuses, [{ input_tokens: 12, output_tokens: 3 }])
 })
+
+test('streamCompletion infers provider from the resolved default model', async () => {
+  const originalFetch = globalThis.fetch
+  const originalBike = (globalThis as typeof globalThis & { bike?: unknown }).bike
+  const requests: Array<{ url: string; init?: RequestInit }> = []
+
+  ;(globalThis as typeof globalThis & {
+    bike?: { defaults: { get: (key: string) => unknown } }
+  }).bike = {
+    defaults: {
+      get(key: string): unknown {
+        if (key === 'defaultModel') return 'moonshotai/kimi-k2-0905'
+        return undefined
+      }
+    }
+  }
+
+  globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+    const url = String(input)
+    requests.push({ url, init })
+
+    if (url.endsWith('/health')) {
+      return new Response('', { status: 200 })
+    }
+
+    if (url.endsWith('/chat')) {
+      return new Response(JSON.stringify({ sessionId: 'session-2' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    }
+
+    if (url.endsWith('/chunks/session-2')) {
+      return new Response(JSON.stringify({
+        chunks: [],
+        done: true,
+        error: null
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    }
+
+    throw new Error(`Unexpected fetch URL: ${url}`)
+  }) as typeof fetch
+
+  try {
+    for await (const _chunk of streamCompletion([{ role: 'user', content: 'Hello' }])) {
+      // Exhaust the stream.
+    }
+  } finally {
+    globalThis.fetch = originalFetch
+    ;(globalThis as typeof globalThis & { bike?: unknown }).bike = originalBike
+  }
+
+  const chatRequest = requests.find(request => request.url.endsWith('/chat'))
+  assert.ok(chatRequest)
+  assert.deepEqual(JSON.parse(String(chatRequest.init?.body)), {
+    messages: [{ role: 'user', content: 'Hello' }],
+    model: 'moonshotai/kimi-k2-0905',
+    maxTokens: 4096,
+    provider: 'openrouter'
+  })
+})

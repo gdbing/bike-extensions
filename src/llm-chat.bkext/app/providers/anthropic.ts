@@ -1,3 +1,4 @@
+import type { ModelDefinition } from '../config'
 import { getChatEndpoint, getChunksEndpoint, getConfig, getHealthEndpoint } from '../config'
 import { Message, StreamOptions } from './types'
 
@@ -74,7 +75,7 @@ export async function* streamCompletion(
   const model = options.model ?? config.requestDefaults.model
   const maxTokens = options.maxTokens ?? config.requestDefaults.maxTokens
   const temperature = options.temperature
-  const provider = options.provider
+  const provider = options.provider ?? resolveProviderForModel(model, config.models)
   const reasoningEffort = options.reasoningEffort
   const onStatus = options.onStatus
 
@@ -142,6 +143,15 @@ export async function* streamCompletion(
       break
     }
   }
+}
+
+function resolveProviderForModel(
+  model: string | undefined,
+  modelDefinitions: ModelDefinition[]
+): StreamOptions['provider'] | undefined {
+  if (!model) return undefined
+  const match = modelDefinitions.find(definition => definition.name === model)
+  return match?.provider
 }
 
 function getServerBaseUrlDescription(): string {

@@ -23,6 +23,7 @@ import {
   CacheWarmRuntimeSnapshot,
   CacheWarmRuntimeTarget
 } from './cache-warm-runtime'
+import { registerSettings } from './settings-controller'
 
 // Unique instance ID for debugging
 const INSTANCE_ID = Math.random().toString(36).slice(2, 8)
@@ -215,6 +216,7 @@ function restoreSelection(editor: OutlineEditor, selection: SelectionSnapshot): 
 export async function activate(context: AppExtensionContext) {
   console.log(`LLM Chat: Activated (instance ${INSTANCE_ID})`)
   canOpenURL = context.permissions.contains('openURL')
+  registerSettings(context)
   cacheWarmRuntime = new CacheWarmRuntime({
     getSnapshot: (target) => buildCacheWarmSnapshot(target),
     executeWarmRequest: async (request) => {

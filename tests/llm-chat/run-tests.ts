@@ -22,6 +22,7 @@ async function main(): Promise<void> {
   seedConfigForTests()
 
   await import('./config.test')
+  await import('./user-settings.test')
   await import('./command-flow.test')
   await import('./provider-client.test')
   await import('./row-identity.test')

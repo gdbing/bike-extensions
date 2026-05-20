@@ -66,18 +66,29 @@ python3 server.py
 
 ## Configuration
 
-Edit `src/llm-chat.bkext/config.json` to adjust 
-- the server URL
+Bike Settings exposes user preferences for:
+- default model
+- max tokens
+- default system message
+- whether errors are inserted into the outline
+
+Those values are stored in Bike defaults and override the app-side defaults from `src/llm-chat.bkext/config.json`. Clearing a Bike setting falls back to `config.json`.
+
+Edit `src/llm-chat.bkext/config.json` to adjust:
+- the proxy server URL
 - port
 - polling interval
-- default model parameters
-- the default system message
-- the ordered model list. 
+- baseline request defaults
+- the baseline default system message
+- the ordered model list
+- marker colors
+
 The extension reads these values at runtime and will error if required fields are missing or unsupported.
+Use `\\n` in `config.json` `defaultSystemMessage` for intended line breaks; the extension decodes those escapes before sending chat requests.
 
 The server host must also be allowed by `src/llm-chat.bkext/manifest.json` `host_permissions`. 
 
-`ui.showErrorsInOutline` controls whether errors are inserted into the outline as `<error>` blocks (they are not parsed as assistant messages).
+`ui.showErrorsInOutline` is the `config.json` fallback for whether errors are inserted into the outline as `<error>` blocks (they are not parsed as assistant messages).
 
 The cache inspector countdown intentionally tracks the short 5-minute cache window. One-hour cache markers (`<cache>`) still apply to prompt caching, but that longer TTL is not foregrounded in the inspector.
 
@@ -120,7 +131,8 @@ After pressing `Shift+Cmd+L`, a model-named block will be added with the respons
 - Markdown conversion for special row types and rich text (lists, headings, quotes, tasks, code)
 - Note-type rows are treated as comments (excluded from messages)
 - Strict nesting: only indented content is included in messages
-- Configurable server endpoint, polling interval, and default model (`config.json`)
+- Configurable server endpoint, polling interval, model list, and fallback defaults (`config.json`)
+- Bike Settings overrides for default model, max tokens, default system message, and outline error reporting
 
 ### Message Parser Rules
 
@@ -166,7 +178,7 @@ The extension parses the document and sends messages to the server. The server:
 - Handles provider-specific logic (system message handling, etc.)
 - Streams responses back to the extension
 
-The extension inserts `<error>` marker rows when configured (`ui.showErrorsInOutline: true`) so failures are visible in the outline.
+The extension inserts `<error>` marker rows when outline error reporting is enabled so failures are visible in the outline.
 
 The provider connection is streamed on the server side, while the extension fetches chunks by polling `GET /chunks/{sessionId}`.
 This polling design exists because the Bike extension runtime did not expose `ReadableStream` support for incremental HTTP response consumption.

@@ -77,3 +77,18 @@ test('getConfig rejects server hosts not allowed by manifest', () => {
     restoreModule(configModulePath, originalConfigModule)
   }
 })
+
+test('getBundledConfig decodes escaped default system message line breaks', () => {
+  const configModulePath = getConfigModulePath()
+  const originalConfigModule = require.cache[configModulePath]
+
+  try {
+    delete require.cache[configModulePath]
+    const { getBundledConfig } =
+      require(configModulePath) as typeof import('../../src/llm-chat.bkext/app/config')
+
+    assert.match(getBundledConfig().defaultSystemMessage ?? '', /\n/)
+  } finally {
+    restoreModule(configModulePath, originalConfigModule)
+  }
+})
