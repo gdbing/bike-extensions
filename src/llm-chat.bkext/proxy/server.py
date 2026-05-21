@@ -35,11 +35,50 @@ CONFIG_PATH = Path(__file__).resolve().parent.parent / "config.json"
 def load_config() -> dict:
     try:
         with CONFIG_PATH.open("r", encoding="utf-8") as handle:
-            return json.load(handle)
+            return json.loads(strip_json_comments(handle.read()))
     except FileNotFoundError as error:
         raise RuntimeError("[Config] config.json not found") from error
     except json.JSONDecodeError as error:
         raise RuntimeError(f"[Config] Failed to parse config.json: {error}") from error
+
+
+def strip_json_comments(text: str) -> str:
+    result = []
+    in_string = False
+    escaped = False
+    index = 0
+
+    while index < len(text):
+        char = text[index]
+        next_char = text[index + 1] if index + 1 < len(text) else ""
+
+        if in_string:
+            result.append(char)
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            index += 1
+            continue
+
+        if char == '"':
+            in_string = True
+            result.append(char)
+            index += 1
+            continue
+
+        if char == "/" and next_char == "/":
+            index += 2
+            while index < len(text) and text[index] not in "\r\n":
+                index += 1
+            continue
+
+        result.append(char)
+        index += 1
+
+    return "".join(result)
 
 
 def _is_non_empty_string(value: object) -> bool:
@@ -250,9 +289,9 @@ class ProxyHandler(BaseHTTPRequestHandler):
                 self.send_json({"error": f"No provider registered for {provider_name}"}, 400)
                 return
 
-            api_key = get_api_key(provider.name)
+            api_key = get_api_key(provider.name) if provider.requires_api_key else None
 
-            if not api_key:
+            if provider.requires_api_key and not api_key:
                 self.send_json({
                     "error": f"No API key found for {provider.name}. "
                              f"Set it with `llm keys set {provider.name}` or "

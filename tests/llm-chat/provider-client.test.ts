@@ -89,7 +89,7 @@ test('streamCompletion infers provider from the resolved default model', async (
   }).bike = {
     defaults: {
       get(key: string): unknown {
-        if (key === 'defaultModel') return 'moonshotai/kimi-k2-0905'
+        if (key === 'defaultModel') return 'moonshotai/kimi-k2.6'
         return undefined
       }
     }
@@ -137,7 +137,7 @@ test('streamCompletion infers provider from the resolved default model', async (
   assert.ok(chatRequest)
   assert.deepEqual(JSON.parse(String(chatRequest.init?.body)), {
     messages: [{ role: 'user', content: 'Hello' }],
-    model: 'moonshotai/kimi-k2-0905',
+    model: 'moonshotai/kimi-k2.6',
     maxTokens: 4096,
     provider: 'openrouter'
   })

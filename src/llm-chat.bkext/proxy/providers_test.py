@@ -1,7 +1,18 @@
+import json
+import base64
+import tempfile
 import unittest
+from unittest.mock import patch
 
-from providers import AnthropicProvider, OpenAIProvider, OpenRouterProvider, merge_same_role_runs
-from server import get_provider_for_model
+from providers import (
+    AnthropicProvider,
+    OpenAICodexProvider,
+    OpenAIProvider,
+    OpenRouterProvider,
+    borrow_codex_key,
+    merge_same_role_runs,
+)
+from server import get_provider_for_model, strip_json_comments
 
 
 class MergeSameRoleRunsTests(unittest.TestCase):
@@ -44,11 +55,24 @@ class MergeSameRoleRunsTests(unittest.TestCase):
 
 class ProviderRoutingTests(unittest.TestCase):
     def test_uses_configured_provider_for_openrouter_model(self) -> None:
-        self.assertEqual(get_provider_for_model("moonshotai/kimi-k2-0905"), "openrouter")
+        self.assertEqual(get_provider_for_model("moonshotai/kimi-k2.6"), "openrouter")
+
+    def test_uses_configured_provider_for_openai_codex_model(self) -> None:
+        self.assertEqual(get_provider_for_model("gpt-5.5"), "openai-codex")
 
     def test_preserves_legacy_heuristic_fallback_for_unconfigured_models(self) -> None:
         self.assertEqual(get_provider_for_model("claude-test-model"), "anthropic")
         self.assertEqual(get_provider_for_model("gpt-test-model"), "openai")
+
+
+class ConfigLoadingTests(unittest.TestCase):
+    def test_strips_line_comments_outside_strings(self) -> None:
+        text = '{"url": "https://example.com//path", "model": "gpt"} // comment\n'
+
+        self.assertEqual(
+            strip_json_comments(text),
+            '{"url": "https://example.com//path", "model": "gpt"} \n',
+        )
 
 
 class OpenAIProviderTests(unittest.TestCase):
@@ -90,6 +114,19 @@ class OpenAIProviderTests(unittest.TestCase):
                 {"role": "assistant", "content": "Hi\nMore"},
             ],
         )
+
+    def test_body_includes_max_output_tokens(self) -> None:
+        provider = OpenAIProvider()
+
+        body = provider._build_body(
+            [{"role": "user", "content": "Hello"}],
+            "gpt-5.2",
+            100,
+            None,
+            "none",
+        )
+
+        self.assertEqual(body["max_output_tokens"], 100)
 
 
 class AnthropicProviderCachingTests(unittest.TestCase):
@@ -228,6 +265,88 @@ class OpenRouterProviderTests(unittest.TestCase):
                 {"role": "assistant", "content": "Hi\nMore"},
             ],
         )
+
+
+class OpenAICodexProviderTests(unittest.TestCase):
+    def test_does_not_require_api_key(self) -> None:
+        provider = OpenAICodexProvider()
+
+        self.assertFalse(provider.requires_api_key)
+
+    def test_headers_use_borrowed_codex_token_and_account_id(self) -> None:
+        provider = OpenAICodexProvider()
+
+        with patch("providers.borrow_codex_key", return_value=("token-123", "account-456")):
+            self.assertEqual(
+                provider._headers(None),
+                {
+                    "Content-Type": "application/json",
+                    "Authorization": "Bearer token-123",
+                    "ChatGPT-Account-ID": "account-456",
+                },
+            )
+
+    def test_body_omits_none_reasoning_effort(self) -> None:
+        provider = OpenAICodexProvider()
+
+        body = provider._build_body(
+            [{"role": "user", "content": "Hello"}],
+            "gpt-5.5",
+            100,
+            None,
+            "none",
+        )
+
+        self.assertNotIn("reasoning", body)
+
+    def test_body_disables_store_for_codex_backend(self) -> None:
+        provider = OpenAICodexProvider()
+
+        body = provider._build_body(
+            [{"role": "user", "content": "Hello"}],
+            "gpt-5.5",
+            100,
+            None,
+            "none",
+        )
+
+        self.assertEqual(body["store"], False)
+
+    def test_body_omits_max_output_tokens_for_codex_backend(self) -> None:
+        provider = OpenAICodexProvider()
+
+        body = provider._build_body(
+            [{"role": "user", "content": "Hello"}],
+            "gpt-5.5",
+            100,
+            None,
+            "none",
+        )
+
+        self.assertNotIn("max_output_tokens", body)
+
+    def test_borrows_current_codex_auth_schema_without_auth_mode(self) -> None:
+        payload = base64.urlsafe_b64encode(json.dumps({"exp": 4102444800}).encode()).decode().rstrip("=")
+        access_token = f"header.{payload}.signature"
+        with tempfile.TemporaryDirectory() as codex_home:
+            with open(f"{codex_home}/auth.json", "w", encoding="utf-8") as handle:
+                json.dump(
+                    {
+                        "tokens": {
+                            "access_token": access_token,
+                            "refresh_token": "refresh-token",
+                            "id_token": "id-token",
+                            "account_id": "account-id",
+                        }
+                    },
+                    handle,
+                )
+
+            with patch.dict("os.environ", {"CODEX_HOME": codex_home}):
+                borrowed_access_token, account_id = borrow_codex_key()
+
+        self.assertEqual(borrowed_access_token, access_token)
+        self.assertEqual(account_id, "account-id")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 import { AppExtensionContext, CommandContext, OutlineEditor, Row, URL, Selection, Affinity } from 'bike/app'
-import { ExtensionConfig, getConfig } from './config'
+import { ExtensionConfig, getConfig, ProviderName } from './config'
 import type { InlineResolver } from './inline-resolver'
 import { parseMessages } from './message-parser'
 import { parseConversationSettings } from './settings-parser'
@@ -441,7 +441,7 @@ function getConversationKey(
 function resolveWarmRequestOptions(
   settings: {
     model?: string
-    provider?: 'anthropic' | 'openai' | 'openrouter'
+    provider?: ProviderName
     temperature?: number
     reasoningEffort?: 'none' | 'low' | 'medium' | 'high'
   },

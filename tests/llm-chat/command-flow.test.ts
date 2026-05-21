@@ -314,7 +314,7 @@ test('runs core outline chat loop with real parser settings and response inserti
     { role: 'system', content: 'Speak like a pirate.\n' },
     { role: 'user', content: 'List two foods.\n' }
   ])
-  assert.equal(seenOptions?.model, 'claude-sonnet-4-5')
+  assert.equal(seenOptions?.model, 'claude-sonnet-4-6')
   assert.equal(seenOptions?.provider, 'anthropic')
 
   const rootRows = outline.root.children

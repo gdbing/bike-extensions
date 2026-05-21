@@ -8,6 +8,7 @@ const MODEL_DEFINITIONS: ModelDefinition[] = [
   { name: 'claude-haiku-4-5', provider: 'anthropic' },
   { name: 'claude-sonnet-4-5', provider: 'anthropic' },
   { name: 'claude-opus-4-5', provider: 'anthropic' },
+  { name: 'gpt-5.5', provider: 'openai-codex' },
   { name: 'gpt-5.2', provider: 'openai' },
   { name: 'gpt-5-mini', provider: 'openai' }
 ]
@@ -43,7 +44,7 @@ test('resolves <model> using config defaults when no model list is provided', ()
     {
       text: '<model>',
       key: 'model',
-      children: [{ text: 'sonnet 4.5', key: 'model-value' }]
+      children: [{ text: 'sonnet 4.6', key: 'model-value' }]
     },
     {
       text: '<user>',
@@ -57,7 +58,7 @@ test('resolves <model> using config defaults when no model list is provided', ()
 
   const result = parseConversationSettings(root as any, stopRow as any)
 
-  assert.equal(result.model, 'claude-sonnet-4-5')
+  assert.equal(result.model, 'claude-sonnet-4-6')
   assert.equal(result.provider, 'anthropic')
   assert.deepEqual(result.errors, [])
 })
@@ -120,6 +121,30 @@ test('first match wins for ambiguous model inputs', () => {
   assert.equal(result.model, 'claude-sonnet-4-5')
   assert.equal(result.modelMarker, 'sonnet')
   assert.equal(result.provider, 'anthropic')
+  assert.deepEqual(result.errors, [])
+})
+
+test('resolves openai-codex configured models', () => {
+  const { root, byKey } = buildOutline([
+    {
+      text: '<model>',
+      key: 'model',
+      children: [{ text: 'gpt-5.5', key: 'model-line' }]
+    },
+    {
+      text: '<user>',
+      key: 'user',
+      children: [{ text: 'Hi', key: 'cursor' }]
+    }
+  ])
+
+  const stopRow = byKey['cursor']
+  if (!stopRow) throw new Error('Missing stop row')
+
+  const result = parseConversationSettings(root as any, stopRow as any, MODEL_DEFINITIONS)
+
+  assert.equal(result.model, 'gpt-5.5')
+  assert.equal(result.provider, 'openai-codex')
   assert.deepEqual(result.errors, [])
 })
 

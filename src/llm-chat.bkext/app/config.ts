@@ -8,7 +8,7 @@ export interface ModelDefinition {
   provider: ProviderName
 }
 
-export type ProviderName = 'anthropic' | 'openai' | 'openrouter'
+export type ProviderName = 'anthropic' | 'openai' | 'openai-codex' | 'openrouter'
 
 export interface ExtensionConfig {
   server: {
