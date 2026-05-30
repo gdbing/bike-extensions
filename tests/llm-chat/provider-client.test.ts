@@ -49,6 +49,7 @@ test('streamCompletion posts the resolved provider request to the proxy', async 
         maxTokens: 512,
         temperature: 0.4,
         provider: 'anthropic',
+        apiKey: 'sk-ant-bike',
         reasoningEffort: 'low',
         onStatus: status => statuses.push(status.usage ?? {})
       }
@@ -74,6 +75,7 @@ test('streamCompletion posts the resolved provider request to the proxy', async 
     maxTokens: 512,
     temperature: 0.4,
     provider: 'anthropic',
+    apiKey: 'sk-ant-bike',
     reasoningEffort: 'low'
   })
   assert.deepEqual(statuses, [{ input_tokens: 12, output_tokens: 3 }])

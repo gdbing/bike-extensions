@@ -7,9 +7,16 @@ type SettingsValues = {
   showErrorsInOutline: boolean
 }
 
+type ProviderApiKeyStatus = {
+  provider: ProviderName
+  label: string
+  configured: boolean
+}
+
 type SettingsSnapshot = {
   values: SettingsValues
   modelOptions: string[]
+  providerApiKeys?: ProviderApiKeyStatus[]
 }
 
 type SettingsPatch = Partial<{
@@ -27,6 +34,11 @@ type SettingsToDOMMessage = {
 type SettingsToAppMessage =
   | { type: 'llm-settings:ready' }
   | { type: 'llm-settings:update'; patch: SettingsPatch }
+  | { type: 'llm-settings:api-key:update'; provider: ProviderName; value: string | null }
+
+type ProviderName = 'anthropic' | 'openai' | 'openai-codex' | 'openrouter'
+
+const MASKED_API_KEY_VALUE = '*'.repeat(60)
 
 interface SettingsProtocol extends DOMProtocol {
   toDOM: SettingsToDOMMessage
@@ -83,6 +95,7 @@ function renderSettings(
     createModelRow(context, snapshot),
     createMaxTokensRow(root, context, state, snapshot),
     createSystemMessageRow(root, context, state, snapshot),
+    ...createApiKeyRows(root, context, state, snapshot),
     createErrorsRow(context, snapshot)
   )
 }
@@ -92,7 +105,7 @@ function shouldDeferSnapshot(root: HTMLElement): boolean {
   return (
     activeElement instanceof HTMLInputElement &&
     root.contains(activeElement) &&
-    activeElement.type === 'number'
+    (activeElement.type === 'number' || activeElement.type === 'password')
   ) || (
     activeElement instanceof HTMLTextAreaElement &&
     root.contains(activeElement)
@@ -217,6 +230,66 @@ function createErrorsRow(
   checkboxLabel.append(checkbox, createLabelText('Errors in outline'))
 
   return createRow(null, checkboxLabel)
+}
+
+function createApiKeyRows(
+  root: HTMLElement,
+  context: DOMExtensionContext<SettingsProtocol>,
+  state: SettingsRenderState,
+  snapshot: SettingsSnapshot
+): HTMLDivElement[] {
+  return (snapshot.providerApiKeys ?? []).map(status => (
+    createApiKeyRow(root, context, state, status)
+  ))
+}
+
+function createApiKeyRow(
+  root: HTMLElement,
+  context: DOMExtensionContext<SettingsProtocol>,
+  state: SettingsRenderState,
+  status: ProviderApiKeyStatus
+): HTMLDivElement {
+  const input = document.createElement('input')
+  input.type = 'password'
+  input.autocomplete = 'off'
+  input.spellcheck = false
+  input.placeholder = 'Paste API key'
+  const initialValue = status.configured ? MASKED_API_KEY_VALUE : ''
+  input.value = initialValue
+  applyControlStyle(input)
+
+  const restoreSnapshotValue = () => {
+    input.value = initialValue
+  }
+
+  const commit = () => {
+    const value = input.value.trim()
+    if (value === initialValue) {
+      renderPendingSnapshot(root, context, state)
+      return
+    }
+
+    context.postMessage({
+      type: 'llm-settings:api-key:update',
+      provider: status.provider,
+      value: value.length > 0 ? value : null
+    })
+    renderPendingSnapshot(root, context, state)
+  }
+
+  input.addEventListener('focus', () => {
+    if (status.configured) input.select()
+  })
+  input.addEventListener('blur', commit)
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') input.blur()
+    if (event.key === 'Escape') {
+      restoreSnapshotValue()
+      input.blur()
+    }
+  })
+
+  return createRow(`${status.label} API key`, input)
 }
 
 function postPatch(

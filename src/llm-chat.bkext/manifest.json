@@ -2,7 +2,7 @@
   "$schema": "../../node_modules/@bike-outliner/extension-kit/schemas/manifest.schema.json",
   "version": "0.1.0",
   "api_version": "0.0.0",
-  "permissions": ["openURL"],
+  "permissions": ["openURL", "keychain"],
   "host_permissions": [
     "http://127.0.0.1/*",
     "http://localhost/*"

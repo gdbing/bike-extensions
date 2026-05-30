@@ -1,5 +1,10 @@
 import type { DOMProtocol } from 'bike/core'
 import type { AppExtensionContext, DOMScriptHandle } from 'bike/app'
+import {
+  readProviderApiKeyStatuses,
+  writeProviderApiKey
+} from './api-keys'
+import type { ProviderName } from './config'
 import { getBundledConfig } from './config'
 import {
   applyUserSettingsPatch,
@@ -18,6 +23,7 @@ type SettingsToDOMMessage = {
 type SettingsToAppMessage =
   | { type: 'llm-settings:ready' }
   | { type: 'llm-settings:update'; patch: UserSettingsPatch }
+  | { type: 'llm-settings:api-key:update'; provider: ProviderName; value: string | null }
   | { type: 'bike:dismissed' }
 
 interface SettingsProtocol extends DOMProtocol {
@@ -51,6 +57,10 @@ export function registerSettings(context: AppExtensionContext): void {
           applyUserSettingsPatch(bike.defaults, config, decodeSettingsTransportPatch(message.patch))
           postSnapshot()
           return
+        case 'llm-settings:api-key:update':
+          writeProviderApiKey(message.provider, message.value)
+          postSnapshot()
+          return
       }
     }
 
@@ -70,9 +80,12 @@ export function registerSettings(context: AppExtensionContext): void {
 }
 
 function postSettingsSnapshot(handle: DOMScriptHandle<SettingsProtocol>): void {
+  const config = getBundledConfig()
   handle.postMessage({
     type: 'llm-settings:snapshot',
-    snapshot: encodeSettingsTransportSnapshot(readUserSettingsSnapshot(getBundledConfig(), bike.defaults))
+    snapshot: encodeSettingsTransportSnapshot(
+      readUserSettingsSnapshot(config, bike.defaults, readProviderApiKeyStatuses(config))
+    )
   })
 }
 

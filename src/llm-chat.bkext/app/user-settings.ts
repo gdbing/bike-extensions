@@ -20,6 +20,7 @@ export type UserSettingsValues = {
 export type UserSettingsSnapshot = {
   values: UserSettingsValues
   modelOptions: string[]
+  providerApiKeys: ProviderApiKeyStatus[]
 }
 
 export type UserSettingsPatch = Partial<{
@@ -28,6 +29,12 @@ export type UserSettingsPatch = Partial<{
   defaultSystemMessage: string | null
   showErrorsInOutline: boolean | null
 }>
+
+export type ProviderApiKeyStatus = {
+  provider: string
+  label: string
+  configured: boolean
+}
 
 type ReadableDefaultsStore = Pick<JSONStore, 'get'>
 type WritableDefaultsStore = Pick<JSONStore, 'delete' | 'set'>
@@ -69,11 +76,13 @@ export function createEffectiveConfig(
 
 export function readUserSettingsSnapshot(
   baseConfig: ExtensionConfig,
-  defaultsStore?: ReadableDefaultsStore
+  defaultsStore?: ReadableDefaultsStore,
+  providerApiKeys: ProviderApiKeyStatus[] = []
 ): UserSettingsSnapshot {
   return {
     values: readUserSettingsValues(baseConfig, defaultsStore),
-    modelOptions: baseConfig.models.map(model => model.name)
+    modelOptions: baseConfig.models.map(model => model.name),
+    providerApiKeys
   }
 }
 

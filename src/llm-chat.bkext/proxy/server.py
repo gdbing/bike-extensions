@@ -6,8 +6,9 @@ Run with: python3 server.py
 Then trigger the extension with Cmd+Shift+L (LLM Chat: Send)
 
 API keys are retrieved from:
-1. Simon Willison's `llm` CLI tool (llm keys get <provider>)
-2. Environment variables (ANTHROPIC_API_KEY, OPENAI_API_KEY, etc.)
+1. Request-provided Bike Keychain key
+2. Simon Willison's `llm` CLI tool (llm keys get <provider>)
+3. Environment variables (ANTHROPIC_API_KEY, OPENAI_API_KEY, etc.)
 """
 
 import json
@@ -205,6 +206,13 @@ def get_api_key(provider: str) -> Optional[str]:
     return None
 
 
+def get_request_api_key(body: dict) -> Optional[str]:
+    key = body.get("apiKey")
+    if not isinstance(key, str) or not key.strip():
+        return None
+    return key.strip()
+
+
 def get_provider_for_model(model: str) -> str:
     """Determine the provider based on the configured model registry."""
     model_lower = model.lower()
@@ -289,12 +297,15 @@ class ProxyHandler(BaseHTTPRequestHandler):
                 self.send_json({"error": f"No provider registered for {provider_name}"}, 400)
                 return
 
-            api_key = get_api_key(provider.name) if provider.requires_api_key else None
+            api_key = get_request_api_key(body)
+            if not api_key and provider.requires_api_key:
+                api_key = get_api_key(provider.name)
 
             if provider.requires_api_key and not api_key:
                 self.send_json({
                     "error": f"No API key found for {provider.name}. "
-                             f"Set it with `llm keys set {provider.name}` or "
+                             f"Set it in Bike Settings > Extensions > LLM Chat, "
+                             f"with `llm keys set {provider.name}`, or "
                              f"export {provider.name.upper()}_API_KEY"
                 }, 400)
                 return

@@ -23,6 +23,7 @@ async function main(): Promise<void> {
 
   await import('./config.test')
   await import('./user-settings.test')
+  await import('./api-keys.test')
   await import('./command-flow.test')
   await import('./provider-client.test')
   await import('./row-identity.test')

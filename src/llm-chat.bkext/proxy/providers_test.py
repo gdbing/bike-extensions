@@ -12,7 +12,7 @@ from providers import (
     borrow_codex_key,
     merge_same_role_runs,
 )
-from server import get_provider_for_model, strip_json_comments
+from server import get_provider_for_model, get_request_api_key, strip_json_comments
 
 
 class MergeSameRoleRunsTests(unittest.TestCase):
@@ -73,6 +73,16 @@ class ConfigLoadingTests(unittest.TestCase):
             strip_json_comments(text),
             '{"url": "https://example.com//path", "model": "gpt"} \n',
         )
+
+
+class RequestApiKeyTests(unittest.TestCase):
+    def test_reads_trimmed_request_api_key(self) -> None:
+        self.assertEqual(get_request_api_key({"apiKey": " sk-test \n"}), "sk-test")
+
+    def test_ignores_missing_or_empty_request_api_key(self) -> None:
+        self.assertIsNone(get_request_api_key({}))
+        self.assertIsNone(get_request_api_key({"apiKey": "   "}))
+        self.assertIsNone(get_request_api_key({"apiKey": 123}))
 
 
 class OpenAIProviderTests(unittest.TestCase):

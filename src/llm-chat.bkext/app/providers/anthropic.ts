@@ -1,5 +1,6 @@
 import type { ModelDefinition } from '../config'
 import { getChatEndpoint, getChunksEndpoint, getConfig, getHealthEndpoint } from '../config'
+import { readProviderApiKey } from '../api-keys'
 import { Message, StreamOptions } from './types'
 
 export class HttpError extends Error {
@@ -76,6 +77,7 @@ export async function* streamCompletion(
   const maxTokens = options.maxTokens ?? config.requestDefaults.maxTokens
   const temperature = options.temperature
   const provider = options.provider ?? resolveProviderForModel(model, config.models)
+  const apiKey = options.apiKey ?? readProviderApiKey(provider)
   const reasoningEffort = options.reasoningEffort
   const onStatus = options.onStatus
 
@@ -98,6 +100,10 @@ export async function* streamCompletion(
 
   if (provider) {
     startPayload['provider'] = provider
+  }
+
+  if (apiKey) {
+    startPayload['apiKey'] = apiKey
   }
 
   if (reasoningEffort) {

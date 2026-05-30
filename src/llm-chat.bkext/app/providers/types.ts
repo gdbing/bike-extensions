@@ -26,6 +26,7 @@ export interface StreamOptions {
   maxTokens?: number
   temperature?: number
   provider?: ProviderName
+  apiKey?: string
   reasoningEffort?: 'none' | 'low' | 'medium' | 'high'
   onStatus?: (status: StreamStatus) => void
 }

@@ -6,9 +6,16 @@ Chat with LLM models directly in your Bike outlines.
 
 ### 1. Set your API key
 
-The server retrieves API keys automatically from:
+The extension can store provider keys in Bike's macOS Keychain namespace:
 
-1. **Simon Willison's `llm` CLI** (recommended):
+1. Open **Bike > Settings > Extensions > LLM Chat**.
+2. Paste a provider key into its password field.
+
+Configured keys are shown as masked placeholder text, not as the real stored value. Replacing the field text stores a new key; deleting the field text clears the key. The key value is read from Keychain when you send a request and passed to the local proxy for that request.
+
+Developer/manual fallbacks are still supported when no Bike Keychain key is configured:
+
+1. **Simon Willison's `llm` CLI**:
    ```bash
    llm keys set anthropic
    # Paste your key when prompted
@@ -24,7 +31,7 @@ The server retrieves API keys automatically from:
    # Paste your key when prompted
    ```
 
-2. **Environment variable** (fallback):
+2. **Environment variable**:
    ```bash
    export ANTHROPIC_API_KEY="sk-ant-your-key-here"
    ```
@@ -70,9 +77,10 @@ Bike Settings exposes user preferences for:
 - default model
 - max tokens
 - default system message
+- provider API keys, stored in Bike's macOS Keychain namespace
 - whether errors are inserted into the outline
 
-Those values are stored in Bike defaults and override the app-side defaults from `src/llm-chat.bkext/config.json`. Clearing a Bike setting falls back to `config.json`.
+Non-secret values are stored in Bike defaults and override the app-side defaults from `src/llm-chat.bkext/config.json`. Clearing a non-secret Bike setting falls back to `config.json`.
 
 Edit `src/llm-chat.bkext/config.json` to adjust:
 - the proxy server URL
