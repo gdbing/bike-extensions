@@ -1,6 +1,11 @@
 import { Outline, Row } from 'bike/app'
 import { parseMarkdownLineTokens, parseMarkdownToRows, ParsedMarkdownRow, TextAttributeRun, TextDeleteRange } from './markdown'
 
+const STREAM_SPINNER = {
+  interval: 100,
+  frames: ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
+}
+
 /**
  * Create a new marker row after the given row.
  */
@@ -52,7 +57,9 @@ export async function streamResponseToOutline(
     inCodeFence: false
   }
 
-  let streamRows: StreamRows | null = null
+  const streamRows = createStreamRows(outline, afterRow, markerText)
+  const spinner = startStreamSpinner(outline, streamRows.current)
+  let receivedContent = false
 
   let buffer = ''
   let currentRowContent = ''
@@ -63,8 +70,9 @@ export async function streamResponseToOutline(
         continue
       }
 
-      if (!streamRows) {
-        streamRows = createStreamRows(outline, afterRow, markerText)
+      if (!receivedContent) {
+        receivedContent = true
+        spinner.stop()
       }
       const { assistant } = streamRows
 
@@ -97,19 +105,20 @@ export async function streamResponseToOutline(
       }
     }
   } catch (error) {
-    if (streamRows) {
-      removeMarkerIfEmpty(outline, streamRows.assistant)
+    spinner.stop()
+    if (!receivedContent) {
+      clearSpinnerRow(outline, streamRows.current)
     }
+    removeMarkerIfEmpty(outline, streamRows.assistant)
     throw error
   }
 
+  spinner.stop()
   if (currentRowContent.endsWith('\r')) {
     currentRowContent = currentRowContent.slice(0, -1)
   }
-  if (streamRows) {
-    finalizeLine(outline, streamRows.assistant, streamRows.current, currentRowContent, state)
-    removeMarkerIfEmpty(outline, streamRows.assistant)
-  }
+  finalizeLine(outline, streamRows.assistant, streamRows.current, currentRowContent, state)
+  removeMarkerIfEmpty(outline, streamRows.assistant)
 }
 
 type StreamParseState = {
@@ -131,6 +140,28 @@ function createStreamRows(
   const assistant = createMarkerRow(outline, afterRow, markerText)
   const current = outline.insertRows([{ text: '' }], assistant)[0]
   return { assistant, current }
+}
+
+function startStreamSpinner(outline: Outline, row: Row): { stop: () => void } {
+  let frameIndex = 0
+  const renderFrame = () => {
+    outline.transaction({ animate: 'none' }, () => {
+      replaceText(row.text, [0, row.text.string.length], STREAM_SPINNER.frames[frameIndex])
+    })
+    frameIndex = (frameIndex + 1) % STREAM_SPINNER.frames.length
+  }
+
+  renderFrame()
+  const timer = setInterval(renderFrame, STREAM_SPINNER.interval)
+  return {
+    stop: () => clearInterval(timer)
+  }
+}
+
+function clearSpinnerRow(outline: Outline, row: Row): void {
+  outline.transaction({ animate: 'none' }, () => {
+    replaceText(row.text, [0, row.text.string.length], '')
+  })
 }
 
 function finalizeLine(

@@ -90,6 +90,48 @@ test('streaming responses insert newest output directly after the marker', async
   assert.equal(rootChildren[2].children[0].text.string, 'First reply')
 })
 
+test('streamResponseToOutline shows a spinner before the first token arrives', async () => {
+  const userRow = createRow('<user>')
+  const outline = new FakeOutline([userRow])
+  let releaseFirstToken: (() => void) | undefined
+
+  async function* tokenStream(): AsyncGenerator<string, void, unknown> {
+    await new Promise<void>(resolve => {
+      releaseFirstToken = resolve
+    })
+    yield 'Delayed reply'
+  }
+
+  const streaming = streamResponseToOutline(outline as any, userRow as any, tokenStream())
+
+  const rootChildren = outline.root.children
+  assert.equal(rootChildren.length, 2)
+  assert.equal(rootChildren[1].text.string, '<assistant>')
+  assert.equal(rootChildren[1].children[0].text.string, '⠋')
+
+  releaseFirstToken?.()
+  await streaming
+
+  assert.equal(rootChildren[1].children[0].text.string, 'Delayed reply')
+})
+
+test('streamResponseToOutline removes spinner-only markers when the stream fails', async () => {
+  const userRow = createRow('<user>')
+  const outline = new FakeOutline([userRow])
+
+  async function* tokenStream(): AsyncGenerator<string, void, unknown> {
+    throw new Error('failed before content')
+  }
+
+  await assert.rejects(
+    streamResponseToOutline(outline as any, userRow as any, tokenStream()),
+    /failed before content/
+  )
+
+  assert.equal(outline.root.children.length, 1)
+  assert.equal(outline.root.children[0].text.string, '<user>')
+})
+
 test('streamResponseToOutline preserves completed rows when new lines stream in', async () => {
   const userRow = createRow('<user>')
   const outline = new FakeOutline([userRow])
