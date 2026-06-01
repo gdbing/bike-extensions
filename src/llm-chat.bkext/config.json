@@ -13,7 +13,7 @@
   "models": [
     { "name": "claude-haiku-4-5", "provider": "anthropic", "pricing": "1 / 5" },
     { "name": "claude-sonnet-4-6", "provider": "anthropic", "pricing": "3 / 15" },
-    { "name": "claude-opus-4-6", "provider": "anthropic" },
+    { "name": "claude-opus-4-5", "provider": "anthropic", "pricing": "5 / 25" },
     { "name": "claude-opus-4-7", "provider": "anthropic", "pricing": "5 / 25" },
     { "name": "gpt-5.5", "provider": "openai-codex" },
     { "name": "gpt-5.2", "provider": "openai" },
