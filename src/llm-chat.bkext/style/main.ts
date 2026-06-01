@@ -52,6 +52,12 @@ style.layer('base', (row, run, caret, viewport, include) => {
 style.layer('row-formatting', (row, run, caret, viewport, include) => {
   include('bike', 'row-formatting')
 
+  row('.@done', (context, rowStyle) => {
+    rowStyle.text.strikethrough.single = true
+    rowStyle.text.strikethrough.thick = false
+    rowStyle.text.strikethrough.double = false
+  })
+
   row('.codeblock', (context, rowStyle) => {
     rowStyle.text.decoration('codeblock-background', (background, layout) => {
       background.anchor.x = 0
@@ -109,6 +115,12 @@ style.layer('row-formatting', (row, run, caret, viewport, include) => {
 
 style.layer('run-formatting', (row, run, caret, viewport, include) => {
   include('bike', 'run-formatting')
+
+  run('.@s', (context, text) => {
+    text.strikethrough.single = true
+    text.strikethrough.thick = false
+    text.strikethrough.double = false
+  })
 
   run('.@code', (context, text) => {
     text.decoration('code-background', (background, layout) => {
