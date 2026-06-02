@@ -103,6 +103,337 @@ test('ignores root rows that are not markers', () => {
   ])
 })
 
+test('parses direct message markers under heading containers in document order', () => {
+  const { root, byKey } = buildOutline([
+    {
+      text: 'Section heading',
+      type: 'heading',
+      key: 'heading',
+      children: [
+        {
+          text: '<user>',
+          key: 'heading-user',
+          children: [{ text: 'Message 1', key: 'message-1' }]
+        },
+        {
+          text: 'Nested heading',
+          type: 'heading',
+          key: 'nested-heading',
+          children: [
+            {
+              text: '<assistant>',
+              key: 'nested-assistant',
+              children: [{ text: 'Message 2', key: 'message-2' }]
+            }
+          ]
+        },
+        {
+          text: 'Body text',
+          key: 'body-text',
+          children: [
+            {
+              text: '<assistant>',
+              key: 'ignored-assistant',
+              children: [{ text: 'Ignored body child', key: 'ignored-line' }]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      text: '<user>',
+      key: 'root-user',
+      children: [{ text: 'Message 3', key: 'message-3' }]
+    }
+  ])
+
+  const stopRow = byKey['message-3']
+  if (!stopRow) throw new Error('Missing test row')
+
+  const messages = parseMessages(root as any, stopRow as any)
+
+  assert.deepEqual(messages, [
+    {
+      role: 'user',
+      content: 'Message 1\n'
+    },
+    {
+      role: 'assistant',
+      content: 'Message 2\n'
+    },
+    {
+      role: 'user',
+      content: 'Message 3\n'
+    }
+  ])
+})
+
+test('expands inline markers under heading containers and ignores inline markers under body rows', () => {
+  const visibleInlineDoc = buildOutline([
+    {
+      text: '<assistant>',
+      children: [{ text: 'Visible inline reply', key: 'visible-inline-line' }]
+    }
+  ])
+  const hiddenInlineDoc = buildOutline([
+    {
+      text: '<assistant>',
+      children: [{ text: 'Hidden inline reply', key: 'hidden-inline-line' }]
+    }
+  ])
+
+  const { root, byKey } = buildOutline([
+    {
+      text: 'Conversation group',
+      type: 'heading',
+      key: 'heading',
+      children: [
+        {
+          text: '<user>',
+          key: 'heading-user',
+          children: [{ text: 'Before inline', key: 'before-inline' }]
+        },
+        {
+          text: '<inline>',
+          key: 'visible-inline',
+          children: [{ text: 'file:///visible.bike' }]
+        },
+        {
+          text: 'Body notes',
+          key: 'body-row',
+          children: [
+            {
+              text: '<inline>',
+              key: 'hidden-inline',
+              children: [{ text: 'file:///hidden.bike' }]
+            }
+          ]
+        },
+        {
+          text: '<assistant>',
+          key: 'assistant',
+          children: [{ text: 'After inline', key: 'after-inline' }]
+        }
+      ]
+    }
+  ])
+
+  const stopRow = byKey['after-inline']
+  if (!stopRow) throw new Error('Missing test row')
+
+  const messages = parseMessages(root as any, stopRow as any, {
+    inlineResolver: makeInlineResolver(
+      { 'file:///visible.bike': visibleInlineDoc, 'file:///hidden.bike': hiddenInlineDoc },
+      {}
+    )
+  })
+
+  assert.deepEqual(messages, [
+    { role: 'user', content: 'Before inline\n' },
+    { role: 'assistant', content: 'Visible inline reply\n' },
+    { role: 'assistant', content: 'After inline\n' }
+  ])
+})
+
+test('stops at the whole containing message under a heading', () => {
+  const { root, byKey } = buildOutline([
+    {
+      text: 'Conversation group',
+      type: 'heading',
+      key: 'heading',
+      children: [
+        {
+          text: '<user>',
+          key: 'first-user',
+          children: [{ text: 'First question', key: 'first-line' }]
+        },
+        {
+          text: '<assistant>',
+          key: 'assistant',
+          children: [
+            { text: 'Answer line 1', key: 'answer-1' },
+            { text: 'Answer line 2', key: 'answer-2' }
+          ]
+        },
+        {
+          text: '<user>',
+          key: 'later-user',
+          children: [{ text: 'Should not be included', key: 'later-line' }]
+        }
+      ]
+    }
+  ])
+
+  const stopRow = byKey['answer-1']
+  if (!stopRow) throw new Error('Missing test row')
+
+  const messages = parseMessages(root as any, stopRow as any)
+
+  assert.deepEqual(messages, [
+    {
+      role: 'user',
+      content: 'First question\n'
+    },
+    {
+      role: 'assistant',
+      content: 'Answer line 1\nAnswer line 2\n'
+    }
+  ])
+})
+
+test('cursor in heading body text includes only earlier visible messages', () => {
+  const { root, byKey } = buildOutline([
+    {
+      text: 'Conversation group',
+      type: 'heading',
+      key: 'heading',
+      children: [
+        {
+          text: '<user>',
+          key: 'first-user',
+          children: [{ text: 'Before cursor', key: 'before-line' }]
+        },
+        { text: 'Body cursor row', key: 'body-cursor' },
+        {
+          text: '<assistant>',
+          key: 'later-assistant',
+          children: [{ text: 'After cursor', key: 'after-line' }]
+        }
+      ]
+    }
+  ])
+
+  const stopRow = byKey['body-cursor']
+  if (!stopRow) throw new Error('Missing test row')
+
+  const messages = parseMessages(root as any, stopRow as any)
+
+  assert.deepEqual(messages, [
+    {
+      role: 'user',
+      content: 'Before cursor\n'
+    }
+  ])
+})
+
+test('cursor on a heading includes only earlier visible messages', () => {
+  const { root, byKey } = buildOutline([
+    {
+      text: '<user>',
+      key: 'root-user',
+      children: [{ text: 'Before heading', key: 'before-heading' }]
+    },
+    {
+      text: 'Conversation group',
+      type: 'heading',
+      key: 'heading',
+      children: [
+        {
+          text: '<assistant>',
+          key: 'heading-assistant',
+          children: [{ text: 'After cursor', key: 'after-cursor' }]
+        }
+      ]
+    }
+  ])
+
+  const stopRow = byKey['heading']
+  if (!stopRow) throw new Error('Missing test row')
+
+  const messages = parseMessages(root as any, stopRow as any)
+
+  assert.deepEqual(messages, [
+    {
+      role: 'user',
+      content: 'Before heading\n'
+    }
+  ])
+})
+
+test('ignores heading marker descendants under ordinary body rows', () => {
+  const { root, byKey } = buildOutline([
+    {
+      text: 'Body row',
+      key: 'body',
+      children: [
+        {
+          text: 'Nested heading',
+          type: 'heading',
+          key: 'nested-heading',
+          children: [
+            {
+              text: '<assistant>',
+              key: 'hidden-assistant',
+              children: [{ text: 'Hidden reply', key: 'hidden-line' }]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      text: '<user>',
+      key: 'root-user',
+      children: [{ text: 'Visible prompt', key: 'visible-line' }]
+    }
+  ])
+
+  const stopRow = byKey['visible-line']
+  if (!stopRow) throw new Error('Missing test row')
+
+  const messages = parseMessages(root as any, stopRow as any)
+
+  assert.deepEqual(messages, [
+    {
+      role: 'user',
+      content: 'Visible prompt\n'
+    }
+  ])
+})
+
+test('ignores non-message markers under heading containers for message parsing', () => {
+  const { root, byKey } = buildOutline([
+    {
+      text: 'Conversation group',
+      type: 'heading',
+      key: 'heading',
+      children: [
+        {
+          text: '<model>',
+          key: 'model-marker',
+          children: [{ text: 'sonnet', key: 'model-line' }]
+        },
+        {
+          text: '<config>',
+          key: 'config-marker',
+          children: [{ text: 'maxTokens: 100', key: 'config-line' }]
+        },
+        {
+          text: '<error>',
+          key: 'error-marker',
+          children: [{ text: 'Hidden error', key: 'error-line' }]
+        },
+        {
+          text: '<user>',
+          key: 'user-marker',
+          children: [{ text: 'Visible prompt', key: 'visible-line' }]
+        }
+      ]
+    }
+  ])
+
+  const stopRow = byKey['visible-line']
+  if (!stopRow) throw new Error('Missing test row')
+
+  const messages = parseMessages(root as any, stopRow as any)
+
+  assert.deepEqual(messages, [
+    {
+      role: 'user',
+      content: 'Visible prompt\n'
+    }
+  ])
+})
+
 test('stops after the level-1 ancestor containing the cursor row', () => {
   const { root, byKey } = buildOutline([
     {

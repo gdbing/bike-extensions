@@ -209,6 +209,215 @@ test('parses reasoningEffort when provided', () => {
   assert.deepEqual(result.errors, [])
 })
 
+test('parses model and config markers under heading containers', () => {
+  const { root, byKey } = buildOutline([
+    {
+      text: 'Conversation group',
+      type: 'heading',
+      key: 'heading',
+      children: [
+        {
+          text: '<model>',
+          key: 'model',
+          children: [{ text: 'sonnet', key: 'model-line' }]
+        },
+        {
+          text: 'Nested settings',
+          type: 'heading',
+          key: 'nested-heading',
+          children: [
+            {
+              text: '<config>',
+              key: 'config',
+              children: [
+                { text: 'maxTokens: 321', key: 'max' },
+                { text: 'temperature: 0.7', key: 'temp' }
+              ]
+            }
+          ]
+        },
+        {
+          text: '<user>',
+          key: 'user',
+          children: [{ text: 'Hi', key: 'cursor' }]
+        }
+      ]
+    }
+  ])
+
+  const stopRow = byKey['cursor']
+  if (!stopRow) throw new Error('Missing stop row')
+
+  const result = parseConversationSettings(root as any, stopRow as any, MODEL_DEFINITIONS)
+
+  assert.equal(result.model, 'claude-sonnet-4-5')
+  assert.equal(result.provider, 'anthropic')
+  assert.equal(result.maxTokens, 321)
+  assert.equal(result.temperature, 0.7)
+  assert.deepEqual(result.errors, [])
+})
+
+test('ignores settings markers under non-heading body rows', () => {
+  const { root, byKey } = buildOutline([
+    {
+      text: 'Body row',
+      key: 'body',
+      children: [
+        {
+          text: '<config>',
+          key: 'ignored-config',
+          children: [{ text: 'maxTokens: 999', key: 'ignored-max' }]
+        }
+      ]
+    },
+    {
+      text: '<user>',
+      key: 'user',
+      children: [{ text: 'Hi', key: 'cursor' }]
+    }
+  ])
+
+  const stopRow = byKey['cursor']
+  if (!stopRow) throw new Error('Missing stop row')
+
+  const result = parseConversationSettings(root as any, stopRow as any, MODEL_DEFINITIONS)
+
+  assert.equal(result.maxTokens, undefined)
+  assert.deepEqual(result.errors, [])
+})
+
+test('ignores settings markers under heading descendants of body rows', () => {
+  const { root, byKey } = buildOutline([
+    {
+      text: 'Body row',
+      key: 'body',
+      children: [
+        {
+          text: 'Nested settings',
+          type: 'heading',
+          key: 'nested-heading',
+          children: [
+            {
+              text: '<config>',
+              key: 'ignored-config',
+              children: [{ text: 'maxTokens: 999', key: 'ignored-max' }]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      text: '<user>',
+      key: 'user',
+      children: [{ text: 'Hi', key: 'cursor' }]
+    }
+  ])
+
+  const stopRow = byKey['cursor']
+  if (!stopRow) throw new Error('Missing stop row')
+
+  const result = parseConversationSettings(root as any, stopRow as any, MODEL_DEFINITIONS)
+
+  assert.equal(result.maxTokens, undefined)
+  assert.deepEqual(result.errors, [])
+})
+
+test('settings under headings stop at cursor position outside messages', () => {
+  const { root, byKey } = buildOutline([
+    {
+      text: 'Conversation group',
+      type: 'heading',
+      key: 'heading',
+      children: [
+        {
+          text: '<config>',
+          key: 'before-config',
+          children: [{ text: 'maxTokens: 100', key: 'before-max' }]
+        },
+        { text: 'Body cursor row', key: 'cursor' },
+        {
+          text: '<config>',
+          key: 'after-config',
+          children: [{ text: 'maxTokens: 200', key: 'after-max' }]
+        }
+      ]
+    }
+  ])
+
+  const stopRow = byKey['cursor']
+  if (!stopRow) throw new Error('Missing stop row')
+
+  const result = parseConversationSettings(root as any, stopRow as any, MODEL_DEFINITIONS)
+
+  assert.equal(result.maxTokens, 100)
+  assert.deepEqual(result.errors, [])
+})
+
+test('settings under headings include earlier settings when cursor is inside a message', () => {
+  const { root, byKey } = buildOutline([
+    {
+      text: 'Conversation group',
+      type: 'heading',
+      key: 'heading',
+      children: [
+        {
+          text: '<config>',
+          key: 'before-config',
+          children: [{ text: 'maxTokens: 100', key: 'before-max' }]
+        },
+        {
+          text: '<user>',
+          key: 'user',
+          children: [{ text: 'Hi', key: 'cursor' }]
+        },
+        {
+          text: '<config>',
+          key: 'after-config',
+          children: [{ text: 'maxTokens: 200', key: 'after-max' }]
+        }
+      ]
+    }
+  ])
+
+  const stopRow = byKey['cursor']
+  if (!stopRow) throw new Error('Missing stop row')
+
+  const result = parseConversationSettings(root as any, stopRow as any, MODEL_DEFINITIONS)
+
+  assert.equal(result.maxTokens, 100)
+  assert.deepEqual(result.errors, [])
+})
+
+test('settings cursor on a heading includes only earlier visible settings', () => {
+  const { root, byKey } = buildOutline([
+    {
+      text: '<config>',
+      key: 'before-config',
+      children: [{ text: 'maxTokens: 100', key: 'before-max' }]
+    },
+    {
+      text: 'Conversation group',
+      type: 'heading',
+      key: 'heading',
+      children: [
+        {
+          text: '<config>',
+          key: 'after-config',
+          children: [{ text: 'maxTokens: 200', key: 'after-max' }]
+        }
+      ]
+    }
+  ])
+
+  const stopRow = byKey['heading']
+  if (!stopRow) throw new Error('Missing stop row')
+
+  const result = parseConversationSettings(root as any, stopRow as any, MODEL_DEFINITIONS)
+
+  assert.equal(result.maxTokens, 100)
+  assert.deepEqual(result.errors, [])
+})
+
 test('records model marker when <model> is present without config override', () => {
   const { root, byKey } = buildOutline([
     {
