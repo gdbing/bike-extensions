@@ -307,12 +307,7 @@ function selectUnchangedCandidate(
 function cloneRequest(request: CacheWarmRequest): CacheWarmRequest {
   return {
     ...request,
-    messages: request.messages.map(message => ({
-      ...message,
-      cacheControl: message.cacheControl
-        ? { ...message.cacheControl }
-        : undefined
-    }))
+    messages: request.messages.map(message => ({ ...message }))
   }
 }
 

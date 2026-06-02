@@ -2,7 +2,7 @@ import type { Row } from 'bike/app'
 
 export const MARKER_ATTRIBUTE = 'llm-marker'
 
-const NON_MESSAGE_MARKERS = new Set(['inline', 'cache', 'model', 'config'])
+const NON_MESSAGE_MARKERS = new Set(['inline', 'model', 'config'])
 
 function resolveMarkerAttributeValue(markerText: string): string | null {
   const normalized = markerText.trim().toLowerCase()

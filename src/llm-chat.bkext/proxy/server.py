@@ -262,9 +262,6 @@ class ProxyHandler(BaseHTTPRequestHandler):
                     "role": msg.get("role", "assistant"),
                     "content": content
                 }
-                cache_control = msg.get("cacheControl") if isinstance(msg, dict) else None
-                if isinstance(cache_control, dict):
-                    message["cacheControl"] = cache_control
                 messages.append(message)
 
             if not messages:

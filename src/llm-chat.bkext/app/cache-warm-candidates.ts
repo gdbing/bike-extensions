@@ -69,8 +69,7 @@ function fingerprintRequest(request: CacheWarmRequest): string {
     reasoningEffort: request.reasoningEffort ?? null,
     messages: request.messages.map(message => ({
       role: message.role,
-      content: message.content,
-      cacheControl: message.cacheControl ?? null
+      content: message.content
     }))
   }
   return hashString(JSON.stringify(payload))
@@ -88,9 +87,6 @@ function hashString(value: string): string {
 function cloneMessage(message: Message): Message {
   return {
     role: message.role,
-    content: message.content,
-    cacheControl: message.cacheControl
-      ? { ...message.cacheControl }
-      : undefined
+    content: message.content
   }
 }

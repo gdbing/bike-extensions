@@ -98,7 +98,7 @@ The server host must also be allowed by `src/llm-chat.bkext/manifest.json` `host
 
 `ui.showErrorsInOutline` is the `config.json` fallback for whether errors are inserted into the outline as `<error>` blocks (they are not parsed as assistant messages).
 
-The cache inspector countdown intentionally tracks the short 5-minute cache window. One-hour cache markers (`<cache>`) still apply to prompt caching, but that longer TTL is not foregrounded in the inspector.
+The cache inspector countdown tracks the short 5-minute cache window used by automatic prompt caching.
 
 The default system message is only applied when no `<system>` marker appears before the cursor.
 
@@ -145,8 +145,7 @@ After pressing `Shift+Cmd+L`, a model-named block will be added with the respons
 ### Message Parser Rules
 
 - Markers must be root-level rows matching `<name>`.
-- `<user>` → user role, `<system>` → system role; `<inline>`, `<cache>`, `<model>`, `<config>`, and `<error>` markers are ignored; any other marker → assistant role.
-- `<cache>` marks the next message for a 1-hour cache breakpoint (latest `<cache>` wins, Anthropic only).
+- `<user>` → user role, `<system>` → system role; `<inline>`, `<model>`, `<config>`, and `<error>` markers are ignored; any other marker → assistant role.
 - Only content nested under a marker is included; note rows and their descendants are skipped.
 - Special row types are converted to Markdown (`#` headings, `>` quotes, ordered/unordered/task lists, fenced code blocks).
 - Rich text attributes are converted to inline Markdown (`*italic*`, `**bold**`, `` `code` ``, `~~strikethrough~~`, `[links](url)`); highlights are ignored.

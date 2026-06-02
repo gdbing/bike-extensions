@@ -10,7 +10,7 @@ test('buildCacheWarmCandidates includes only recent user turns (5m cache path)',
     { role: 'user', content: 'u1\n' },
     { role: 'assistant', content: 'a1\n' },
     { role: 'user', content: 'u2\n' },
-    { role: 'assistant', content: 'a2\n', cacheControl: { type: 'ephemeral', ttl: '1h' } },
+    { role: 'assistant', content: 'a2\n' },
     { role: 'user', content: 'u3\n' },
     { role: 'user', content: 'u4\n' },
     { role: 'user', content: 'u5\n' }

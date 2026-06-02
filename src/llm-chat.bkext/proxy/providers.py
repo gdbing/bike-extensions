@@ -153,7 +153,6 @@ def merge_assistant_runs(conversation: List[Message]) -> List[Message]:
     for message in conversation:
         role = message.get("role", "").strip()
         content = (message.get("content") or "").strip()
-        cache_control = message.get("cacheControl")
         if not content:
             continue
 
@@ -161,15 +160,10 @@ def merge_assistant_runs(conversation: List[Message]) -> List[Message]:
             merged
             and role == "assistant"
             and merged[-1].get("role") == "assistant"
-            and not cache_control
-            and not merged[-1].get("cacheControl")
         ):
             merged[-1]["content"] = (merged[-1]["content"].rstrip("\n") + "\n" + content)
         else:
-            entry: Message = {"role": role, "content": content}
-            if cache_control:
-                entry["cacheControl"] = cache_control
-            merged.append(entry)
+            merged.append({"role": role, "content": content})
     return merged
 
 
@@ -216,68 +210,18 @@ class AnthropicProvider(Provider):
     name = "anthropic"
 
     def _apply_prompt_caching(self, conversation: List[Message], max_cached_users: int = 4) -> List[Message]:
-        last_one_hour_index: Optional[int] = None
-        for index, message in enumerate(conversation):
-            cache_control = message.get("cacheControl")
-            if (
-                isinstance(cache_control, dict)
-                and cache_control.get("type") == "ephemeral"
-                and cache_control.get("ttl") == "1h"
-            ):
-                last_one_hour_index = index
-
         recent_user_indices: List[int] = []
         for index, message in enumerate(conversation):
             if message.get("role") == "user" and (message.get("content") or "").strip():
                 recent_user_indices.append(index)
-        recent_user_indices = recent_user_indices[-max_cached_users:]
-
-        candidates: List[Dict[str, Union[int, str, bool]]] = []
-        seen_indices = set()
-
-        if last_one_hour_index is not None:
-            candidates.append({"index": last_one_hour_index, "ttl": "1h", "explicit": True})
-            seen_indices.add(last_one_hour_index)
-
-        for index in recent_user_indices:
-            if index in seen_indices:
-                continue
-            ttl = "5m"
-            if last_one_hour_index is not None and index <= last_one_hour_index:
-                ttl = "1h"
-            candidates.append({"index": index, "ttl": ttl, "explicit": False})
-            seen_indices.add(index)
-
-        candidates.sort(key=lambda item: item["index"])  # type: ignore[arg-type]
-
-        while len(candidates) > 4:
-            drop_index = None
-            for idx, candidate in enumerate(candidates):
-                if not candidate.get("explicit"):
-                    drop_index = idx
-                    break
-            if drop_index is None:
-                drop_index = 0
-            candidates.pop(drop_index)
-
-        remaining_one_hour = [c for c in candidates if c.get("ttl") == "1h"]
-        if remaining_one_hour:
-            last_one_hour_index = max(c["index"] for c in remaining_one_hour)  # type: ignore[misc]
-            for candidate in candidates:
-                if candidate["index"] <= last_one_hour_index:
-                    candidate["ttl"] = "1h"
-
-        cache_plan: Dict[int, str] = {c["index"]: str(c["ttl"]) for c in candidates}  # type: ignore[misc]
+        cached_user_indices = set(recent_user_indices[-max_cached_users:])
 
         updated: List[Message] = []
         for index, message in enumerate(conversation):
             role = message.get("role")
             content = (message.get("content") or "").strip()
-            ttl = cache_plan.get(index)
-            if content and ttl:
+            if content and index in cached_user_indices:
                 control = {"type": "ephemeral"}
-                if ttl == "1h":
-                    control["ttl"] = "1h"
                 updated.append({
                     "role": role,
                     "content": [{
