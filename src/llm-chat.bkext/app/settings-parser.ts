@@ -1,6 +1,6 @@
 import type { Row } from 'bike/app'
 import { getConfig, ModelDefinition, ProviderName } from './config'
-import { isDescendant, nextRowAfterSubtree } from './outline-walk'
+import { isDescendant, nextRowAfterSubtree, walkVisibleMarkerRows } from './outline-walk'
 
 export interface ConversationSettings {
   model?: string
@@ -26,71 +26,38 @@ export function parseConversationSettings(
     resolvedModelDefinitions.map(model => model.provider)
   )
 
-  // Walk stopRow up to the level-1 marker that contains it so we stop after that block
-  let stopMarker: Row = stopRow
-  while (stopMarker.level > 1 && stopMarker.parent) {
-    stopMarker = stopMarker.parent
-  }
-
-  let reachedStopMarker = false
-  let row: Row | undefined = root.firstChild
-
-  while (row) {
-    // Skip note rows and descendants
-    if (row.type === 'note') {
-      if (isSameRow(row, stopMarker) || isDescendant(stopMarker, row)) {
-        break
+  walkVisibleMarkerRows(root, stopRow, ({ row, markerName }) => {
+    if (markerName === 'model') {
+      const modelValue = readFirstContentLine(row)
+      if (!modelValue) {
+        settings.errors.push('Empty <model> marker')
+      } else {
+        settings.modelMarker = modelValue
       }
-      row = nextRowAfterSubtree(row)
-      continue
+      return
     }
 
-    // Only consider root-level markers
-    if (row.level === 1) {
-      if (reachedStopMarker) break
-      if (isSameRow(row, stopMarker)) reachedStopMarker = true
-
-      const markerMatch = row.text.string.trim().toLowerCase().match(/^<([^>]+)>$/)
-      if (markerMatch) {
-        const markerName = markerMatch[1]
-        if (markerName === 'model') {
-          const modelValue = readFirstContentLine(row)
-          if (!modelValue) {
-            settings.errors.push('Empty <model> marker')
-          } else {
-            settings.modelMarker = modelValue
-          }
-          row = nextRowAfterSubtree(row)
-          continue
-        }
-
-        if (markerName === 'config') {
-          const configResult = parseConfigBlock(row, allowedProviders)
-          settings.errors.push(...configResult.errors)
-          if (configResult.values.model) {
-            settings.model = configResult.values.model
-            settings.modelMarker = undefined
-          }
-          if (configResult.values.provider) {
-            settings.provider = configResult.values.provider
-          }
-          if (typeof configResult.values.maxTokens === 'number') {
-            settings.maxTokens = configResult.values.maxTokens
-          }
-          if (typeof configResult.values.temperature === 'number') {
-            settings.temperature = configResult.values.temperature
-          }
-          if (configResult.values.reasoningEffort) {
-            settings.reasoningEffort = configResult.values.reasoningEffort
-          }
-          row = nextRowAfterSubtree(row)
-          continue
-        }
+    if (markerName === 'config') {
+      const configResult = parseConfigBlock(row, allowedProviders)
+      settings.errors.push(...configResult.errors)
+      if (configResult.values.model) {
+        settings.model = configResult.values.model
+        settings.modelMarker = undefined
+      }
+      if (configResult.values.provider) {
+        settings.provider = configResult.values.provider
+      }
+      if (typeof configResult.values.maxTokens === 'number') {
+        settings.maxTokens = configResult.values.maxTokens
+      }
+      if (typeof configResult.values.temperature === 'number') {
+        settings.temperature = configResult.values.temperature
+      }
+      if (configResult.values.reasoningEffort) {
+        settings.reasoningEffort = configResult.values.reasoningEffort
       }
     }
-
-    row = row.nextInOutline
-  }
+  })
 
   if (!settings.model && settings.modelMarker) {
     const resolved = resolveModel(settings.modelMarker, settings.provider, resolvedModelDefinitions)
@@ -276,8 +243,4 @@ function stripQuotes(value: string): string {
     return trimmed.slice(1, -1)
   }
   return trimmed
-}
-
-function isSameRow(a: Row, b: Row): boolean {
-  return a.id === b.id
 }

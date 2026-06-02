@@ -2,7 +2,7 @@ import type { Row } from 'bike/app'
 import { collectInlineReferences, getLastRow, InlineResolver, resolveInlineReference } from './inline-resolver'
 import { isFileUrl } from './inline-path'
 import { Message } from './providers/types'
-import { isDescendant, nextRowAfterSubtree } from './outline-walk'
+import { isDescendant, nextRowAfterSubtree, walkVisibleMarkerRows } from './outline-walk'
 import { attributedTextToMarkdown } from './markdown'
 
 type ParseOptions = {
@@ -13,9 +13,9 @@ type ParseOptions = {
 /**
  * Parse messages from outline rows up to and including the message containing stopRow.
  *
- * - Markers must be at level 1 (root children) and match <name> pattern
- * - <user> → user role, <system> → system role
- * - Any other <name> marker (including <assistant>, model names) → assistant role
+ * - Markers must be direct children of the root or heading containers and match <name> pattern
+ * - <user> -> user role, <system> -> system role
+ * - Any other <name> marker (including <assistant>, model names) -> assistant role
  * - <model> and <config> markers are ignored (used for settings only)
  * - <error> markers are ignored (used for inline error messages)
  * - Only content nested under a marker is included in that message
@@ -34,24 +34,37 @@ function parseMessagesInternal(
   inlineStack: string[]
 ): Message[] {
   const messages: Message[] = []
-  let currentMessage: Message | null = null
-  let markerRow: Row | null = null
-  let row: Row | undefined = root.firstChild
+
+  walkVisibleMarkerRows(root, stopRow, ({ row, markerName }) => {
+    if (markerName === 'inline') {
+      const inlineMessages = resolveInlineMessages(row, options, inlineStack)
+      messages.push(...inlineMessages)
+      return
+    }
+
+    if (markerName === 'model' || markerName === 'config' || markerName === 'error') {
+      return
+    }
+
+    const message = parseMessageMarker(row, markerName)
+    if (message.content.trim()) {
+      messages.push(message)
+    }
+  })
+
+  return messages
+}
+
+function parseMessageMarker(markerRow: Row, markerName: string): Message {
+  const message: Message = {
+    role: roleForMarker(markerName),
+    content: ''
+  }
   const tagStack: { row: Row; name: string; indent: number }[] = []
   let codeBlockIndent: number | null = null
 
-  if (!stopRow) return messages
-
-  // Walk stopRow up to the level-1 marker that contains it so the entire message is included
-  let stopMarker: Row = stopRow
-  while (stopMarker.level > 1 && stopMarker.parent) {
-    stopMarker = stopMarker.parent
-  }
-  let reachedStopMarker = false
-
   const appendLine = (indent: number, text: string) => {
-    if (!currentMessage) return
-    currentMessage.content += '\t'.repeat(Math.max(0, indent)) + text + '\n'
+    message.content += '\t'.repeat(Math.max(0, indent)) + text + '\n'
   }
 
   const openCodeBlock = (indent: number) => {
@@ -128,127 +141,50 @@ function parseMessagesInternal(
     }
   }
 
-  while (row) {
-    if (currentMessage && markerRow) {
-      if (codeBlockIndent !== null && row.type !== 'code') {
-        closeCodeBlock()
-      }
-      closeTagsUntilRow(row)
+  let row: Row | undefined = markerRow.nextInOutline
+  while (row && isDescendant(row, markerRow)) {
+    if (codeBlockIndent !== null && row.type !== 'code') {
+      closeCodeBlock()
     }
+    closeTagsUntilRow(row)
 
-    // Skip note rows and all their descendants (treat as comments)
     if (row.type === 'note') {
-      if (isSameRow(row, stopMarker) || isDescendant(stopMarker, row)) {
-        break
-      }
       row = nextRowAfterSubtree(row)
       continue
     }
 
-    // Check for markers at level 1 (root children only)
-    if (row.level === 1) {
-      // If we've already processed stopMarker and hit a new level-1 row, we're done
-      if (reachedStopMarker) {
-        break
+    const text = row.text.string
+    const trimmed = text.trim()
+    const tagMatch = trimmed.match(/^<([^>]+)>$/)
+    const tagDepth = tagStack.length
+    const baseIndent = Math.max(0, row.level - markerRow.level - 1)
+    const effectiveIndent = Math.max(0, baseIndent - tagDepth)
+
+    if (tagMatch) {
+      const tagName = tagMatch[1]
+      appendLine(effectiveIndent, `<${tagName}>`)
+      tagStack.push({ row, name: tagName, indent: effectiveIndent })
+    } else if (row.type === 'code') {
+      openCodeBlock(effectiveIndent)
+      appendLine(effectiveIndent, row.text.string)
+    } else {
+      if (codeBlockIndent !== null) {
+        closeCodeBlock()
       }
-
-      if (isSameRow(row, stopMarker)) {
-        reachedStopMarker = true
-      }
-
-      const text = row.text.string.trim().toLowerCase()
-      const markerMatch = text.match(/^<([^>]+)>$/)
-
-      if (markerMatch) {
-        closeAllTags()
-        // Save previous message if it has content
-        if (currentMessage && currentMessage.content.trim()) {
-          messages.push(currentMessage)
-        }
-
-        // Determine role: user/system are explicit, everything else is assistant
-        const markerName = markerMatch[1]
-        let role: 'user' | 'assistant' | 'system'
-        if (markerName === 'user') {
-          role = 'user'
-        } else if (markerName === 'system') {
-          role = 'system'
-        } else if (markerName === 'inline') {
-          const inlineMessages = resolveInlineMessages(row, options, inlineStack)
-          messages.push(...inlineMessages)
-          currentMessage = null
-          markerRow = null
-          row = nextRowAfterSubtree(row)
-          continue
-        } else if (markerName === 'model' || markerName === 'config') {
-          currentMessage = null
-          markerRow = null
-          row = nextRowAfterSubtree(row)
-          continue
-        } else if (markerName === 'error') {
-          currentMessage = null
-          markerRow = null
-          row = nextRowAfterSubtree(row)
-          continue
-        } else {
-          role = 'assistant'
-        }
-
-        currentMessage = { role, content: '' }
-        markerRow = row
-
-        row = row.nextInOutline
-        continue
-      } else {
-        // Level 1 non-marker row - finalize current message
-        closeAllTags()
-        if (currentMessage && currentMessage.content.trim()) {
-          messages.push(currentMessage)
-          currentMessage = null
-          markerRow = null
-        }
-
-        row = row.nextInOutline
-        continue
-      }
-    }
-
-    // Accumulate content only if nested under the marker row
-    if (currentMessage && markerRow && isDescendant(row, markerRow)) {
-      const text = row.text.string
-      const trimmed = text.trim()
-      const tagMatch = trimmed.match(/^<([^>]+)>$/)
-      const tagDepth = tagStack.length
-      const baseIndent = Math.max(0, row.level - 2)
-      const effectiveIndent = Math.max(0, baseIndent - tagDepth)
-
-      if (tagMatch) {
-        const tagName = tagMatch[1]
-        appendLine(effectiveIndent, `<${tagName}>`)
-        tagStack.push({ row, name: tagName, indent: effectiveIndent })
-      } else {
-        if (row.type === 'code') {
-          openCodeBlock(effectiveIndent)
-          appendLine(effectiveIndent, row.text.string)
-        } else {
-          if (codeBlockIndent !== null) {
-            closeCodeBlock()
-          }
-          appendLine(effectiveIndent, formatRowText(row))
-        }
-      }
+      appendLine(effectiveIndent, formatRowText(row))
     }
 
     row = row.nextInOutline
   }
 
   closeAllTags()
-  // Save final message
-  if (currentMessage && currentMessage.content.trim()) {
-    messages.push(currentMessage)
-  }
+  return message
+}
 
-  return messages
+function roleForMarker(markerName: string): 'user' | 'assistant' | 'system' {
+  if (markerName === 'user') return 'user'
+  if (markerName === 'system') return 'system'
+  return 'assistant'
 }
 
 function resolveInlineMessages(
@@ -287,12 +223,4 @@ function resolveInlineMessages(
   }
 
   return messages
-}
-
-/**
- * Check if two rows are the same row.
- * Compare by ID since Row objects may be different wrapper instances.
- */
-function isSameRow(a: Row, b: Row): boolean {
-  return a.id === b.id
 }
