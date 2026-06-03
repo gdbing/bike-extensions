@@ -35,6 +35,8 @@ export interface TestRow {
   children: TestRow[]
   lastLeaf?: TestRow
   attributes: Record<string, string>
+  setAttribute: (name: string, value: string) => void
+  removeAttribute: (name: string) => void
 }
 
 export interface OutlineNode {
@@ -93,7 +95,13 @@ export function buildOutline(nodes: OutlineNode[]): BuildResult {
     type: 'row',
     level: 0,
     children: [],
-    attributes: {}
+    attributes: {},
+    setAttribute(name: string, value: string) {
+      this.attributes[name] = value
+    },
+    removeAttribute(name: string) {
+      delete this.attributes[name]
+    }
   }
 
   const byKey: Record<string, TestRow> = {}
@@ -108,7 +116,13 @@ export function buildOutline(nodes: OutlineNode[]): BuildResult {
         level: parent.level + 1,
         parent,
         children: [],
-        attributes: item.attributes ? { ...item.attributes } : {}
+        attributes: item.attributes ? { ...item.attributes } : {},
+        setAttribute(name: string, value: string) {
+          this.attributes[name] = value
+        },
+        removeAttribute(name: string) {
+          delete this.attributes[name]
+        }
       }
 
       if (!parent.firstChild) {

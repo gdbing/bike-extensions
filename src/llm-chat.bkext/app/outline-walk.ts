@@ -33,15 +33,15 @@ export function walkVisibleMarkerRows(
   stopRow: Row | undefined,
   visit: (marker: VisibleMarkerRow) => void
 ): void {
-  if (!stopRow) return
-
   const walkContainer = (container: Row): boolean => {
     let child: Row | undefined = container.firstChild
     while (child) {
-      const containsStop = isSameRow(child, stopRow) || isDescendant(stopRow, child)
+      const containsStop = stopRow
+        ? isSameRow(child, stopRow) || isDescendant(stopRow, child)
+        : false
 
       if (child.type === 'heading') {
-        if (isSameRow(child, stopRow)) return true
+        if (stopRow && isSameRow(child, stopRow)) return true
         if (walkContainer(child)) return true
         child = child.nextSibling
         continue
@@ -55,7 +55,7 @@ export function walkVisibleMarkerRows(
         continue
       }
 
-      if (containsStop) return true
+      if (stopRow && containsStop) return true
       child = child.nextSibling
     }
 

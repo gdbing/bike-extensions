@@ -1,4 +1,5 @@
 import type { Row } from 'bike/app'
+import { walkVisibleMarkerRows } from './outline-walk'
 
 export const MARKER_ATTRIBUTE = 'llm-marker'
 
@@ -37,23 +38,34 @@ export function clearMarkerAttribute(row: Row): void {
   applyMarkerAttribute(row, null)
 }
 
-function isRootLevelRow(row: Row): boolean {
-  const parent = row.parent
-  return Boolean(parent && parent.level === 0)
+function rootForRow(row: Row): Row {
+  let root = row
+  while (root.parent) {
+    root = root.parent
+  }
+  return root
 }
 
 export function updateMarkerAttribute(row: Row): void {
-  if (!isRootLevelRow(row) || row.type === 'note') {
-    clearMarkerAttribute(row)
-    return
-  }
+  const root = rootForRow(row)
+  let value: string | null = null
 
-  const value = resolveMarkerAttributeValue(row.text.string)
+  walkVisibleMarkerRows(root, undefined, (marker) => {
+    if (marker.row.id !== row.id) return
+    value = resolveMarkerAttributeValue(marker.row.text.string)
+  })
   applyMarkerAttribute(row, value)
 }
 
 export function updateMarkerAttributes(root: Row): void {
-  for (const row of root.children) {
-    updateMarkerAttribute(row)
+  let row = root.firstChild
+  while (row) {
+    clearMarkerAttribute(row)
+    row = row.nextInOutline
   }
+
+  walkVisibleMarkerRows(root, undefined, (marker) => {
+    const value = resolveMarkerAttributeValue(marker.row.text.string)
+    applyMarkerAttribute(marker.row, value)
+  })
 }

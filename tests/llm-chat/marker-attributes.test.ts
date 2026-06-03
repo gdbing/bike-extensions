@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict'
+import {
+  MARKER_ATTRIBUTE,
+  updateMarkerAttribute,
+  updateMarkerAttributes
+} from '../../src/llm-chat.bkext/app/marker-attributes'
+import { buildOutline } from './outline-builder'
+import { test } from './test-harness'
+
+test('marks root and heading-contained markers with role colors', () => {
+  const { root, byKey } = buildOutline([
+    {
+      text: '<user>',
+      key: 'root-user',
+      children: [{ text: 'Root message', key: 'root-message' }]
+    },
+    {
+      text: 'Conversation group',
+      type: 'heading',
+      key: 'heading',
+      children: [
+        {
+          text: '<assistant>',
+          key: 'heading-assistant',
+          children: [{ text: 'Heading reply', key: 'heading-reply' }]
+        },
+        {
+          text: 'Nested group',
+          type: 'heading',
+          key: 'nested-heading',
+          children: [
+            {
+              text: '<system>',
+              key: 'nested-system',
+              children: [{ text: 'Nested system', key: 'nested-system-line' }]
+            }
+          ]
+        }
+      ]
+    }
+  ])
+
+  updateMarkerAttributes(root as any)
+
+  assert.equal(byKey['root-user'].attributes[MARKER_ATTRIBUTE], 'user')
+  assert.equal(byKey['heading-assistant'].attributes[MARKER_ATTRIBUTE], 'assistant')
+  assert.equal(byKey['nested-system'].attributes[MARKER_ATTRIBUTE], 'system')
+  assert.equal(byKey['heading'].attributes[MARKER_ATTRIBUTE], undefined)
+})
+
+test('does not mark marker-looking rows hidden under ordinary body rows', () => {
+  const { root, byKey } = buildOutline([
+    {
+      text: 'Body row',
+      key: 'body',
+      children: [
+        {
+          text: '<assistant>',
+          key: 'body-assistant',
+          attributes: { [MARKER_ATTRIBUTE]: 'assistant' },
+          children: [{ text: 'Hidden reply', key: 'hidden-reply' }]
+        },
+        {
+          text: 'Nested group',
+          type: 'heading',
+          key: 'nested-heading',
+          children: [
+            {
+              text: '<user>',
+              key: 'nested-user',
+              attributes: { [MARKER_ATTRIBUTE]: 'user' },
+              children: [{ text: 'Hidden user', key: 'hidden-user' }]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      text: '<user>',
+      key: 'visible-user',
+      children: [{ text: 'Visible prompt', key: 'visible-line' }]
+    }
+  ])
+
+  updateMarkerAttributes(root as any)
+
+  assert.equal(byKey['body-assistant'].attributes[MARKER_ATTRIBUTE], undefined)
+  assert.equal(byKey['nested-user'].attributes[MARKER_ATTRIBUTE], undefined)
+  assert.equal(byKey['visible-user'].attributes[MARKER_ATTRIBUTE], 'user')
+})
+
+test('updates a single row according to heading visibility', () => {
+  const { root, byKey } = buildOutline([
+    {
+      text: 'Conversation group',
+      type: 'heading',
+      key: 'heading',
+      children: [
+        {
+          text: '<assistant>',
+          key: 'heading-assistant',
+          children: [{ text: 'Heading reply', key: 'heading-reply' }]
+        }
+      ]
+    },
+    {
+      text: 'Body row',
+      key: 'body',
+      children: [
+        {
+          text: '<user>',
+          key: 'body-user',
+          attributes: { [MARKER_ATTRIBUTE]: 'user' },
+          children: [{ text: 'Hidden user', key: 'hidden-user' }]
+        }
+      ]
+    }
+  ])
+
+  updateMarkerAttribute(byKey['heading-assistant'] as any)
+  updateMarkerAttribute(byKey['body-user'] as any)
+
+  assert.equal(byKey['heading-assistant'].attributes[MARKER_ATTRIBUTE], 'assistant')
+  assert.equal(byKey['body-user'].attributes[MARKER_ATTRIBUTE], undefined)
+  assert.equal(root.attributes[MARKER_ATTRIBUTE], undefined)
+})

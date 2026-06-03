@@ -30,6 +30,7 @@ async function main(): Promise<void> {
   await import('./inline-opener.test')
   await import('./inline-resolver.test')
   await import('./inline-path.test')
+  await import('./marker-attributes.test')
   await import('./cache-warm-candidates.test')
   await import('./cache-warm-manager.test')
   await import('./cache-warm-runtime.test')

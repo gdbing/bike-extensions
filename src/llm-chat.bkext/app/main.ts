@@ -8,7 +8,6 @@ import type { CacheUsage } from './providers/types'
 import { insertStaticResponse, streamResponseToOutline } from './response-inserter'
 import {
   MARKER_ATTRIBUTE,
-  updateMarkerAttribute,
   updateMarkerAttributes
 } from './marker-attributes'
 import { registerStatusInspector, resetStatus, updateCacheStatus } from './status-inspector'
@@ -264,31 +263,15 @@ export async function activate(context: AppExtensionContext) {
             return
           }
 
-          const row = outline.getRowById(change.rowId)
-          if (row) {
-            updateMarkerAttribute(row)
-          }
+          updateMarkerAttributes(outline.root)
           return
         }
         case 'siblingsInserted':
-          for (const row of change.siblings) {
-            updateMarkerAttribute(row)
-          }
+          updateMarkerAttributes(outline.root)
           return
-        case 'siblingsMoved': {
-          const seenRowIds = new Set<number>()
-          for (const row of change.oldSiblings) {
-            if (seenRowIds.has(row.id)) continue
-            seenRowIds.add(row.id)
-            updateMarkerAttribute(row)
-          }
-          for (const row of change.newSiblings) {
-            if (seenRowIds.has(row.id)) continue
-            seenRowIds.add(row.id)
-            updateMarkerAttribute(row)
-          }
+        case 'siblingsMoved':
+          updateMarkerAttributes(outline.root)
           return
-        }
         case 'reload':
           updateMarkerAttributes(change.newOutline.root)
           return
