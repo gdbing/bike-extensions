@@ -58,14 +58,18 @@ export function updateMarkerAttribute(row: Row): void {
 }
 
 export function updateMarkerAttributes(root: Row): void {
-  let row = root.firstChild
-  while (row) {
-    clearMarkerAttribute(row)
-    row = row.nextInOutline
-  }
+  const desiredValues = new Map<Row, string>()
 
   walkVisibleMarkerRows(root, undefined, (marker) => {
     const value = resolveMarkerAttributeValue(marker.row.text.string)
-    applyMarkerAttribute(marker.row, value)
+    if (value) {
+      desiredValues.set(marker.row, value)
+    }
   })
+
+  let row = root.firstChild
+  while (row) {
+    applyMarkerAttribute(row, desiredValues.get(row) ?? null)
+    row = row.nextInOutline
+  }
 }

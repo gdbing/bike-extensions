@@ -89,6 +89,42 @@ test('does not mark marker-looking rows hidden under ordinary body rows', () => 
   assert.equal(byKey['visible-user'].attributes[MARKER_ATTRIBUTE], 'user')
 })
 
+test('does not rewrite marker attributes when they are already current', () => {
+  const { root, byKey } = buildOutline([
+    {
+      text: '<user>',
+      key: 'visible-user',
+      attributes: { [MARKER_ATTRIBUTE]: 'user' },
+      children: [{ text: 'Visible prompt', key: 'visible-line' }]
+    },
+    {
+      text: 'Ordinary row',
+      key: 'ordinary'
+    }
+  ])
+  let writes = 0
+  let row = root.firstChild
+  while (row) {
+    const setAttribute = row.setAttribute.bind(row)
+    row.setAttribute = (name, value) => {
+      writes += 1
+      setAttribute(name, value)
+    }
+    const removeAttribute = row.removeAttribute.bind(row)
+    row.removeAttribute = (name) => {
+      writes += 1
+      removeAttribute(name)
+    }
+    row = row.nextInOutline
+  }
+
+  updateMarkerAttributes(root as any)
+
+  assert.equal(writes, 0)
+  assert.equal(byKey['visible-user'].attributes[MARKER_ATTRIBUTE], 'user')
+  assert.equal(byKey['ordinary'].attributes[MARKER_ATTRIBUTE], undefined)
+})
+
 test('updates a single row according to heading visibility', () => {
   const { root, byKey } = buildOutline([
     {
