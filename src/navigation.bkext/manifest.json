@@ -1,0 +1,8 @@
+{
+  "$schema": "../../node_modules/@bike-outliner/extension-kit/schemas/manifest.schema.json",
+  "version": "0.1.0",
+  "api_version": "0.0.0",
+  "description": "Structural navigation commands and keybindings for Bike.",
+  "permissions": [],
+  "host_permissions": []
+}
