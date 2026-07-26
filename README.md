@@ -1,8 +1,32 @@
-# Bike LLM Chat
+# Bike Extensions
 
-Bike LLM Chat is an experimental Bike 2 extension for using an outline as an LLM chat transcript.
+This repository contains independently installable extensions for Bike 2:
 
-This repository is currently being updated for the latest Bike extension API. The main goal is to preserve the core chat loop while simplifying the implementation and reconsidering supporting features.
+- **LLM Chat** uses a Bike outline as an LLM chat transcript.
+- **Navigation** adds structural navigation commands and keybindings.
+
+Each directory under `src` is a separate `.bkext` package. The extensions share
+the Extension Kit toolchain but can be built, installed, enabled, and released
+independently.
+
+## Navigation
+
+Navigation currently adds **Navigation: Select Parent**, which moves the
+selection from its active row to that row's parent. It preserves block mode for
+a block selection and places the caret at the start of the parent for text-mode
+selections. It does nothing when the selected row is already at the outline's
+top level.
+
+The default shortcut is `Control-Option-P` in both text and block modes.
+
+## LLM Chat
+
+Bike LLM Chat is an experimental Bike 2 extension for using an outline as an
+LLM chat transcript.
+
+The extension is currently being updated for the latest Bike extension API. The
+main goal is to preserve the core chat loop while simplifying the implementation
+and reconsidering supporting features.
 
 ## Project Priorities
 
@@ -105,8 +129,16 @@ Run tests:
 npm test
 ```
 
-Build the extension:
+Build every extension:
 
 ```bash
 npm run build
+```
+
+Build or install one extension:
+
+```bash
+npm run build:navigation
+npm run build:install:navigation
+npm run build:llm-chat
 ```

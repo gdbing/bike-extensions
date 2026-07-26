@@ -1,13 +1,20 @@
 {
-  "name": "bike-llm-chat",
+  "name": "bike-extensions",
   "version": "0.1.0",
-  "description": "",
+  "description": "A collection of extensions for Bike Outliner",
   "scripts": {
-    "build": "bike-ext build llm-chat",
-    "typecheck": "tsc --noEmit --project src/llm-chat.bkext/tsconfig.app.json && tsc --noEmit --project src/llm-chat.bkext/tsconfig.dom.json && tsc --noEmit --project src/llm-chat.bkext/tsconfig.style.json",
+    "build": "bike-ext build",
+    "build:llm-chat": "bike-ext build llm-chat",
+    "build:navigation": "bike-ext build navigation",
+    "typecheck": "npm run typecheck:llm-chat && npm run typecheck:navigation",
+    "typecheck:llm-chat": "tsc --noEmit --project src/llm-chat.bkext/tsconfig.app.json && tsc --noEmit --project src/llm-chat.bkext/tsconfig.dom.json && tsc --noEmit --project src/llm-chat.bkext/tsconfig.style.json",
+    "typecheck:navigation": "tsc --noEmit --project src/navigation.bkext/tsconfig.app.json",
     "test": "tsc --project configs/tsconfig.tests.json --outDir out/tests/llm-chat && node out/tests/llm-chat/tests/llm-chat/run-tests.js && python3 src/llm-chat.bkext/proxy/providers_test.py",
-    "build:install": "bike-ext build llm-chat --install",
-    "watch": "bike-ext watch llm-chat --install"
+    "build:install": "bike-ext build --install",
+    "build:install:llm-chat": "bike-ext build llm-chat --install",
+    "build:install:navigation": "bike-ext build navigation --install",
+    "watch:llm-chat": "bike-ext watch llm-chat --install",
+    "watch:navigation": "bike-ext watch navigation --install"
   },
   "keywords": [],
   "author": "",
