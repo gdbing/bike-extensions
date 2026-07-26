@@ -2,12 +2,19 @@
 
 This repository contains independently installable extensions for Bike 2:
 
+- **Inlining** synchronizes linked Bike outlines inline.
 - **LLM Chat** uses a Bike outline as an LLM chat transcript.
 - **Navigation** adds structural navigation commands and keybindings.
 
 Each directory under `src` is a separate `.bkext` package. The extensions share
 the Extension Kit toolchain but can be built, installed, enabled, and released
 independently.
+
+## Inlining
+
+Inlining expands links to other Bike outlines and keeps the inline content
+synchronized. See [`src/inlining.bkext/README.md`](src/inlining.bkext/README.md)
+for its behavior, commands, and development notes.
 
 ## Navigation
 
@@ -138,6 +145,7 @@ npm run build
 Build or install one extension:
 
 ```bash
+npm run build:inlining
 npm run build:navigation
 npm run build:install:navigation
 npm run build:llm-chat
