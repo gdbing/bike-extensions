@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {
   MARKER_ATTRIBUTE,
   updateMarkerAttribute,
+  updateMarkerAttributesForChange,
   updateMarkerAttributes
 } from '../../src/llm-chat.bkext/app/marker-attributes'
 import { buildOutline } from './outline-builder'
@@ -158,5 +159,57 @@ test('updates a single row according to heading visibility', () => {
 
   assert.equal(byKey['heading-assistant'].attributes[MARKER_ATTRIBUTE], 'assistant')
   assert.equal(byKey['body-user'].attributes[MARKER_ATTRIBUTE], undefined)
+  assert.equal(root.attributes[MARKER_ATTRIBUTE], undefined)
+})
+
+test('text changes update only the changed marker row', () => {
+  const { root, byKey } = buildOutline([
+    { text: '<user>', key: 'user' },
+    { text: '<assistant>', key: 'assistant' }
+  ])
+  updateMarkerAttributes(root as any)
+  let unrelatedWrites = 0
+  byKey['assistant'].setAttribute = () => {
+    unrelatedWrites += 1
+  }
+  byKey['assistant'].removeAttribute = () => {
+    unrelatedWrites += 1
+  }
+  byKey['user'].text.string = 'Prompt'
+
+  updateMarkerAttributesForChange({
+    getRowById: (id: string) => Object.values(byKey).find(row => row.id === id)
+  } as any, {
+    type: 'rowChanged',
+    rowId: byKey['user'].id,
+    change: {
+      type: 'replacedText',
+      at: 0,
+      replacedText: {} as any,
+      insertedText: {} as any
+    }
+  } as any)
+
+  assert.equal(byKey['user'].attributes[MARKER_ATTRIBUTE], undefined)
+  assert.equal(unrelatedWrites, 0)
+})
+
+test('moving a subtree refreshes marker visibility within that subtree', () => {
+  const { root, byKey } = buildOutline([
+    {
+      text: 'Body',
+      key: 'body',
+      children: [{ text: '<user>', key: 'user' }]
+    }
+  ])
+  byKey['user'].attributes[MARKER_ATTRIBUTE] = 'user'
+
+  updateMarkerAttributesForChange({} as any, {
+    type: 'siblingsMoved',
+    oldSiblings: [byKey['body']],
+    newSiblings: [byKey['body']]
+  } as any)
+
+  assert.equal(byKey['user'].attributes[MARKER_ATTRIBUTE], undefined)
   assert.equal(root.attributes[MARKER_ATTRIBUTE], undefined)
 })

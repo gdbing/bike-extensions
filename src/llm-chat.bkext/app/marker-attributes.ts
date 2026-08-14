@@ -1,4 +1,4 @@
-import type { Row } from 'bike/app'
+import type { Outline, OutlineChange, Row } from 'bike/app'
 import { walkVisibleMarkerRows } from './outline-walk'
 
 export const MARKER_ATTRIBUTE = 'llm-marker'
@@ -38,23 +38,74 @@ export function clearMarkerAttribute(row: Row): void {
   applyMarkerAttribute(row, null)
 }
 
-function rootForRow(row: Row): Row {
-  let root = row
-  while (root.parent) {
-    root = root.parent
-  }
-  return root
+export function updateMarkerAttribute(row: Row): void {
+  const value = isVisibleMarkerLocation(row)
+    ? resolveMarkerAttributeValue(row.text.string)
+    : null
+  applyMarkerAttribute(row, value)
 }
 
-export function updateMarkerAttribute(row: Row): void {
-  const root = rootForRow(row)
-  let value: string | null = null
+export function updateMarkerAttributesForChange(
+  outline: Outline,
+  change: OutlineChange
+): void {
+  switch (change.type) {
+    case 'rowChanged': {
+      if (
+        change.change.type === 'setAttribute' &&
+        change.change.name === MARKER_ATTRIBUTE
+      ) {
+        return
+      }
 
-  walkVisibleMarkerRows(root, undefined, (marker) => {
-    if (marker.row.id !== row.id) return
-    value = resolveMarkerAttributeValue(marker.row.text.string)
-  })
-  applyMarkerAttribute(row, value)
+      const row = outline.getRowById(change.rowId)
+      if (!row) return
+      if (
+        change.change.type === 'setType' ||
+        change.change.type === 'replacedTextAndSetType'
+      ) {
+        updateMarkerAttributesInSubtrees([row])
+        return
+      }
+      if (change.change.type === 'replacedText') {
+        updateMarkerAttribute(row)
+      }
+      return
+    }
+    case 'siblingsInserted':
+      updateMarkerAttributesInSubtrees(change.siblings)
+      return
+    case 'siblingsMoved':
+      updateMarkerAttributesInSubtrees(change.newSiblings)
+      return
+    case 'reload':
+      updateMarkerAttributes(change.newOutline.root)
+      return
+  }
+}
+
+function updateMarkerAttributesInSubtrees(rows: readonly Row[]): void {
+  for (const row of rows) {
+    visitSubtree(row, updateMarkerAttribute)
+  }
+}
+
+function visitSubtree(row: Row, visit: (row: Row) => void): void {
+  visit(row)
+  let child = row.firstChild
+  while (child) {
+    visitSubtree(child, visit)
+    child = child.nextSibling
+  }
+}
+
+function isVisibleMarkerLocation(row: Row): boolean {
+  let parent = row.parent
+  while (parent?.parent) {
+    if (parent.type !== 'heading') return false
+    parent = parent.parent
+  }
+  return Boolean(parent)
 }
 
 export function updateMarkerAttributes(root: Row): void {

@@ -7,7 +7,7 @@ import { streamCompletion } from './providers/anthropic'
 import type { CacheUsage } from './providers/types'
 import { insertStaticResponse, streamResponseToOutline } from './response-inserter'
 import {
-  MARKER_ATTRIBUTE,
+  updateMarkerAttributesForChange,
   updateMarkerAttributes
 } from './marker-attributes'
 import { registerStatusInspector, resetStatus, updateCacheStatus } from './status-inspector'
@@ -248,34 +248,7 @@ export async function activate(context: AppExtensionContext) {
     const outline = editor.outline
     updateMarkerAttributes(outline.root)
     outlineObserver = outline.observeChanges((change) => {
-      switch (change.type) {
-        case 'rowChanged': {
-          if (change.change.type === 'setAttribute') {
-            if (change.change.name === MARKER_ATTRIBUTE) return
-            return
-          }
-
-          if (
-            change.change.type !== 'replacedText' &&
-            change.change.type !== 'replacedTextAndSetType' &&
-            change.change.type !== 'setType'
-          ) {
-            return
-          }
-
-          updateMarkerAttributes(outline.root)
-          return
-        }
-        case 'siblingsInserted':
-          updateMarkerAttributes(outline.root)
-          return
-        case 'siblingsMoved':
-          updateMarkerAttributes(outline.root)
-          return
-        case 'reload':
-          updateMarkerAttributes(change.newOutline.root)
-          return
-      }
+      updateMarkerAttributesForChange(outline, change)
     })
   }
 
