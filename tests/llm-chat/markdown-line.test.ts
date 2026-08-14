@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { parseMarkdownLine, TextAttributeRun } from '../../src/llm-chat.bkext/app/markdown'
+import { parseMarkdownLine } from '../../src/llm-chat.bkext/app/markdown'
 import { test } from './test-harness'
 
 test('parseMarkdownLine handles h1 headings', () => {
@@ -8,10 +8,16 @@ test('parseMarkdownLine handles h1 headings', () => {
   assert.equal(result.type, 'heading')
 })
 
-test('parseMarkdownLine leaves h2 markers as plain text', () => {
+test('parseMarkdownLine handles deeper ATX headings', () => {
   const result = parseMarkdownLine('## Heading')
-  assert.equal(result.text, '## Heading')
-  assert.equal(result.type, undefined)
+  assert.equal(result.text, 'Heading')
+  assert.equal(result.type, 'heading')
+})
+
+test('parseMarkdownLine handles horizontal rules', () => {
+  const result = parseMarkdownLine('---')
+  assert.equal(result.text, '')
+  assert.equal(result.type, 'hr')
 })
 
 test('parseMarkdownLine handles ordered list items', () => {
@@ -34,25 +40,8 @@ test('parseMarkdownLine handles checked tasks', () => {
   assert.match(result.attributes?.done ?? '', /\d{4}-\d{2}-\d{2}T/)
 })
 
-test('parseMarkdownLine handles quotes with inline formatting', () => {
+test('parseMarkdownLine leaves inline formatting for Bike', () => {
   const result = parseMarkdownLine('> Quote with *italic*')
-  assert.equal(result.text, 'Quote with italic')
+  assert.equal(result.text, 'Quote with *italic*')
   assert.equal(result.type, 'quote')
-  assertRun(result.runs ?? [], {
-    name: 'em',
-    start: result.text.indexOf('italic'),
-    end: result.text.indexOf('italic') + 'italic'.length
-  })
 })
-
-function assertRun(
-  runs: TextAttributeRun[],
-  expected: { name: string; start: number; end: number }
-): void {
-  const match = runs.find(run =>
-    run.name === expected.name &&
-    run.start === expected.start &&
-    run.end === expected.end
-  )
-  assert.ok(match, `Missing ${expected.name} run at ${expected.start}-${expected.end}`)
-}

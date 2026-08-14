@@ -10,21 +10,11 @@ export type RowType =
   | 'task'
   | 'hr'
 
-type TextAttributeRun = {
-  start: number
-  end: number
-  name: string
-  value: string
-}
-
 interface FakeText {
   string: string
+  readonly count: number
   replace(range: [number, number], value: string): void
-  attributeAt(name: string, index: number): string | null
-  attributesAt(index: number): Record<string, string>
-  addAttribute(name: string, value: string, range?: [number, number]): void
-  addAttributes(attributes: Record<string, string>, range?: [number, number]): void
-  removeAttribute(name: string, range?: [number, number]): void
+  toMarkdown(): string
 }
 
 export interface FakeRow {
@@ -36,6 +26,7 @@ export interface FakeRow {
   children: FakeRow[]
   type?: RowType
   attributes?: Record<string, string>
+  format?: 'plain' | 'markdown'
   setAttribute?(key: string, value: string): void
   removeAttribute?(key: string): void
 }
@@ -52,7 +43,12 @@ export class FakeOutline {
   }
 
   insertRows(
-    rows: { text?: string; type?: RowType; attributes?: Record<string, string> }[],
+    rows: {
+      text?: string
+      type?: RowType
+      attributes?: Record<string, string>
+      format?: 'plain' | 'markdown'
+    }[],
     parent: FakeRow = this.root,
     before?: FakeRow
   ): FakeRow[] {
@@ -61,7 +57,8 @@ export class FakeOutline {
       parent,
       row.type ?? 'row',
       undefined,
-      row.attributes
+      row.attributes,
+      row.format
     ))
     const children = parent.children
 
@@ -147,56 +144,19 @@ export function createRow(
   parent?: FakeRow,
   type: RowType = 'row',
   level?: number,
-  rowAttributes?: Record<string, string>
+  rowAttributes?: Record<string, string>,
+  format?: 'plain' | 'markdown'
 ): FakeRow {
-  const attributeRuns: TextAttributeRun[] = []
   const fakeText: FakeText = {
     string: text,
+    get count() {
+      return Array.from(fakeText.string).length
+    },
     replace(_range, value) {
-      const range = _range ?? [0, fakeText.string.length]
-      const [start, end] = textRangeToStringRange(fakeText.string, range)
-      fakeText.string = fakeText.string.slice(0, start) + value + fakeText.string.slice(end)
-      attributeRuns.length = 0
+      fakeText.string = value
     },
-    attributeAt(name, index) {
-      if (index < 0 || index >= fakeText.string.length) return null
-      const textIndex = stringOffsetToTextOffset(fakeText.string, index)
-      const match = attributeRuns.find(
-        run => run.name === name && textIndex >= run.start && textIndex < run.end
-      )
-      return match ? match.value : null
-    },
-    attributesAt(index) {
-      if (index < 0 || index >= fakeText.string.length) return {}
-      const textIndex = stringOffsetToTextOffset(fakeText.string, index)
-      const attributes: Record<string, string> = {}
-      for (const run of attributeRuns) {
-        if (textIndex >= run.start && textIndex < run.end) {
-          attributes[run.name] = run.value
-        }
-      }
-      return attributes
-    },
-    addAttribute(name, value, range) {
-      const start = range ? range[0] : 0
-      const end = range ? range[1] : fakeText.string.length
-      if (end <= start) return
-      attributeRuns.push({ start, end, name, value })
-    },
-    addAttributes(attributes, range) {
-      for (const [name, value] of Object.entries(attributes)) {
-        fakeText.addAttribute(name, value, range)
-      }
-    },
-    removeAttribute(name, range) {
-      const start = range ? range[0] : 0
-      const end = range ? range[1] : fakeText.string.length
-      for (let index = attributeRuns.length - 1; index >= 0; index -= 1) {
-        const run = attributeRuns[index]
-        if (run.name !== name) continue
-        if (end <= run.start || start >= run.end) continue
-        attributeRuns.splice(index, 1)
-      }
+    toMarkdown() {
+      return fakeText.string
     }
   }
 
@@ -210,6 +170,7 @@ export function createRow(
     children: [],
     nextSibling: undefined,
     attributes,
+    format,
     setAttribute(key, value) {
       attributes[key] = value
     },
@@ -217,41 +178,4 @@ export function createRow(
       delete attributes[key]
     }
   }
-}
-
-function textRangeToStringRange(value: string, range: [number, number]): [number, number] {
-  const characters = splitTextCharacters(value)
-  const textLength = characters.length
-  const startTextOffset = Math.max(0, Math.min(range[0], textLength))
-  const endTextOffset = Math.max(startTextOffset, Math.min(range[1], textLength))
-  return [
-    textOffsetToStringOffset(characters, startTextOffset),
-    textOffsetToStringOffset(characters, endTextOffset)
-  ]
-}
-
-function textOffsetToStringOffset(characters: string[], offset: number): number {
-  return characters
-    .slice(0, offset)
-    .join('').length
-}
-
-function stringOffsetToTextOffset(value: string, offset: number): number {
-  const clamped = Math.max(0, Math.min(offset, value.length))
-  return splitTextCharacters(value.slice(0, clamped)).length
-}
-
-function splitTextCharacters(value: string): string[] {
-  const Segmenter = (Intl as typeof Intl & {
-    Segmenter?: new (
-      locale: string | undefined,
-      options: { granularity: 'grapheme' }
-    ) => { segment(input: string): Iterable<{ segment: string }> }
-  }).Segmenter
-
-  if (!Segmenter) return Array.from(value)
-  return Array.from(
-    new Segmenter(undefined, { granularity: 'grapheme' }).segment(value),
-    part => part.segment
-  )
 }

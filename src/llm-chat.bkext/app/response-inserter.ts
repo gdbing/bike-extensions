@@ -1,33 +1,27 @@
-import { Outline, Row } from 'bike/app'
-import { parseMarkdownLineTokens, parseMarkdownToRows, ParsedMarkdownRow, TextAttributeRun, TextDeleteRange } from './markdown'
+import type { Outline, Row, RowTemplate } from 'bike/app'
+import {
+  isMarkdownCodeFence,
+  parseMarkdownLine,
+  parseMarkdownToRows,
+  ParsedMarkdownRow
+} from './markdown'
 
 const STREAM_SPINNER = {
   interval: 100,
   frames: ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
 }
 
-/**
- * Create a new marker row after the given row.
- */
-function createMarkerRow(
-  outline: Outline,
-  afterRow: Row,
-  markerText: string
-): Row {
-  // Find the root-level row containing or equal to afterRow
-  let rootLevelRow: Row = afterRow
+function createMarkerRow(outline: Outline, afterRow: Row, markerText: string): Row {
+  let rootLevelRow = afterRow
   while (rootLevelRow.level > 1 && rootLevelRow.parent) {
     rootLevelRow = rootLevelRow.parent
   }
 
-  // Always create a new marker row to avoid concurrent streaming collisions.
-  const newRows = outline.insertRows(
+  return outline.insertRows(
     [{ text: markerText }],
     outline.root,
     rootLevelRow.nextSibling
-  )
-
-  return newRows[0]
+  )[0]
 }
 
 export function insertStaticResponse(
@@ -37,14 +31,9 @@ export function insertStaticResponse(
   markerText = '<assistant>'
 ): void {
   const targetRow = createMarkerRow(outline, afterRow, markerText)
-
-  const normalized = text.replace(/\r\n/g, '\n')
-  replaceRowsWithMarkdown(outline, targetRow, normalized)
+  replaceRowsWithMarkdown(outline, targetRow, text)
 }
 
-/**
- * Stream tokens from the generator into the outline under an <assistant> heading.
- */
 export async function streamResponseToOutline(
   outline: Outline,
   afterRow: Row,
@@ -60,25 +49,19 @@ export async function streamResponseToOutline(
   const streamRows = createStreamRows(outline, afterRow, markerText)
   const spinner = startStreamSpinner(outline, streamRows.current)
   let receivedContent = false
-
   let buffer = ''
   let currentRowContent = ''
 
   try {
     for await (const token of tokenGenerator) {
-      if (!token) {
-        continue
-      }
+      if (!token) continue
 
       if (!receivedContent) {
         receivedContent = true
         spinner.stop()
       }
-      const { assistant } = streamRows
 
       buffer += token
-
-      // Split on newlines
       while (buffer.includes('\n')) {
         const newlineIndex = buffer.indexOf('\n')
         let lineContent = buffer.slice(0, newlineIndex)
@@ -88,18 +71,21 @@ export async function streamResponseToOutline(
           lineContent = lineContent.slice(0, -1)
         }
 
-        const finalContent = currentRowContent + lineContent
+        finalizeLine(
+          outline,
+          streamRows.assistant,
+          streamRows.current,
+          currentRowContent + lineContent,
+          state
+        )
         currentRowContent = ''
-        finalizeLine(outline, assistant, streamRows.current, finalContent, state)
-        streamRows.current = outline.insertRows([{ text: '' }], assistant)[0]
+        streamRows.current = outline.insertRows([{ text: '' }], streamRows.assistant)[0]
       }
 
-      // Update current row with remaining buffer (no newline yet)
       if (buffer) {
         currentRowContent += buffer
-        const targetRow = streamRows.current
         outline.transaction({ animate: 'none' }, () => {
-          replaceText(targetRow.text, [0, targetRow.text.string.length], currentRowContent)
+          replaceAllText(streamRows.current, currentRowContent)
         })
         buffer = ''
       }
@@ -107,7 +93,9 @@ export async function streamResponseToOutline(
   } catch (error) {
     spinner.stop()
     if (!receivedContent) {
-      clearSpinnerRow(outline, streamRows.current)
+      outline.transaction({ animate: 'none' }, () => {
+        replaceAllText(streamRows.current, '')
+      })
     }
     removeMarkerIfEmpty(outline, streamRows.assistant)
     throw error
@@ -117,7 +105,13 @@ export async function streamResponseToOutline(
   if (currentRowContent.endsWith('\r')) {
     currentRowContent = currentRowContent.slice(0, -1)
   }
-  finalizeLine(outline, streamRows.assistant, streamRows.current, currentRowContent, state)
+  finalizeLine(
+    outline,
+    streamRows.assistant,
+    streamRows.current,
+    currentRowContent,
+    state
+  )
   removeMarkerIfEmpty(outline, streamRows.assistant)
 }
 
@@ -132,11 +126,7 @@ type StreamRows = {
   current: Row
 }
 
-function createStreamRows(
-  outline: Outline,
-  afterRow: Row,
-  markerText: string
-): StreamRows {
+function createStreamRows(outline: Outline, afterRow: Row, markerText: string): StreamRows {
   const assistant = createMarkerRow(outline, afterRow, markerText)
   const current = outline.insertRows([{ text: '' }], assistant)[0]
   return { assistant, current }
@@ -146,87 +136,66 @@ function startStreamSpinner(outline: Outline, row: Row): { stop: () => void } {
   let frameIndex = 0
   const renderFrame = () => {
     outline.transaction({ animate: 'none' }, () => {
-      replaceText(row.text, [0, row.text.string.length], STREAM_SPINNER.frames[frameIndex])
+      replaceAllText(row, STREAM_SPINNER.frames[frameIndex])
     })
     frameIndex = (frameIndex + 1) % STREAM_SPINNER.frames.length
   }
 
   renderFrame()
   const timer = setInterval(renderFrame, STREAM_SPINNER.interval)
-  return {
-    stop: () => clearInterval(timer)
-  }
-}
-
-function clearSpinnerRow(outline: Outline, row: Row): void {
-  outline.transaction({ animate: 'none' }, () => {
-    replaceText(row.text, [0, row.text.string.length], '')
-  })
+  return { stop: () => clearInterval(timer) }
 }
 
 function finalizeLine(
   outline: Outline,
   assistantRow: Row,
-  row: Row,
+  placeholder: Row,
   rawLine: string,
   state: StreamParseState
 ): void {
-  const { indent, content, indentLength } = splitIndent(rawLine, state)
-  const trimmed = content.trim()
+  const { indent, content } = splitIndent(rawLine, state)
 
   outline.transaction({ animate: 'none' }, () => {
-    if (row.text.string !== rawLine) {
-      replaceText(row.text, [0, row.text.string.length], rawLine)
-    }
-
-    if (indentLength > 0) {
-      replaceText(row.text, [0, indentLength], '')
-    }
-
-    if (trimmed.startsWith('```')) {
-      outline.removeRows([row])
+    if (isMarkdownCodeFence(content)) {
+      outline.removeRows([placeholder])
       state.inCodeFence = !state.inCodeFence
       return
     }
 
-    placeRowByIndent(outline, assistantRow, row, indent, state.rowStack)
+    const parsed = state.inCodeFence
+      ? { text: content, type: 'code' as const }
+      : parseMarkdownLine(content)
 
-    if (state.inCodeFence) {
-      row.type = 'code'
-      return
-    }
-
-    const parsed = parseMarkdownLineTokens(content)
-    applyDeleteRanges(row.text, parsed.deleteRanges)
-    applyRowType(row, parsed.type)
-    applyRowAttributes(row, parsed.attributes)
-    if (parsed.runs?.length) {
-      applyTextRuns(row.text, parsed.runs)
-    }
+    insertFinalizedRow(
+      outline,
+      assistantRow,
+      placeholder,
+      indent,
+      state.rowStack,
+      {
+        ...parsed,
+        format: rowTextFormat(parsed)
+      }
+    )
   })
 }
 
 function splitIndent(
   line: string,
   state: StreamParseState
-): { indent: number; content: string; indentLength: number } {
+): { indent: number; content: string } {
   if (!state.indentUnit) {
-    const match = line.match(/^[\t ]+/)
-    if (match) {
-      state.indentUnit = match[0]
-    }
+    state.indentUnit = line.match(/^[\t ]+/)?.[0] ?? null
   }
 
   let indent = 0
   let content = line
-  const indentUnit = state.indentUnit
-
-  if (indentUnit) {
-    while (content.startsWith(indentUnit)) {
+  if (state.indentUnit) {
+    while (content.startsWith(state.indentUnit)) {
       indent += 1
-      content = content.slice(indentUnit.length)
+      content = content.slice(state.indentUnit.length)
     }
-    if (!indentUnit.includes('\t')) {
+    if (!state.indentUnit.includes('\t')) {
       while (content.startsWith('\t')) {
         indent += 1
         content = content.slice(1)
@@ -234,53 +203,27 @@ function splitIndent(
     }
   }
 
-  return { indent, content, indentLength: line.length - content.length }
+  return { indent, content }
 }
 
-function placeRowByIndent(
+function insertFinalizedRow(
   outline: Outline,
   assistantRow: Row,
-  row: Row,
+  placeholder: Row,
   indent: number,
-  stack: Row[]
+  stack: Row[],
+  template: RowTemplate
 ): void {
-  if (indent <= 0) {
-    outline.moveRows([row], assistantRow)
-    stack.length = 0
-    stack[0] = row
-    return
-  }
+  const clampedIndent = indent <= 0 ? 0 : Math.min(indent, stack.length)
+  const parent = clampedIndent === 0
+    ? assistantRow
+    : stack[clampedIndent - 1] ?? assistantRow
+  const before = placeholder.parent === parent ? placeholder : undefined
+  const created = outline.insertRows([template], parent, before)[0]
 
-  const clampedIndent = Math.min(indent, stack.length)
-  const parent = stack[clampedIndent - 1] ?? assistantRow
-  outline.moveRows([row], parent)
+  outline.removeRows([placeholder])
   stack.length = clampedIndent
-  stack[clampedIndent] = row
-}
-
-function applyRowType(row: Row, type?: Row['type']): void {
-  if (type) {
-    row.type = type
-  }
-}
-
-function applyRowAttributes(row: Row, attributes?: Record<string, string>): void {
-  if (!attributes) return
-  for (const [key, value] of Object.entries(attributes)) {
-    row.setAttribute(key, value)
-  }
-}
-
-function applyDeleteRanges(text: Row['text'], ranges: TextDeleteRange[]): void {
-  if (!ranges.length) return
-  const ordered = [...ranges].sort((a, b) => {
-    if (a.start === b.start) return b.end - a.end
-    return b.start - a.start
-  })
-  for (const range of ordered) {
-    if (range.end <= range.start) continue
-    replaceText(text, [range.start, range.end], '')
-  }
+  stack[clampedIndent] = created
 }
 
 function replaceRowsWithMarkdown(outline: Outline, parent: Row, markdown: string): void {
@@ -288,93 +231,52 @@ function replaceRowsWithMarkdown(outline: Outline, parent: Row, markdown: string
   if (parent.children.length) {
     outline.removeRows([...parent.children])
   }
-  if (parsed.length === 0) {
-    outline.insertRows([{ text: '' }], parent)
-    return
-  }
   insertParsedRows(outline, parent, parsed)
 }
 
-function insertParsedRows(
-  outline: Outline,
-  parent: Row,
-  rows: ParsedMarkdownRow[]
-): void {
-  const templates = rows.map(row => ({
+function insertParsedRows(outline: Outline, parent: Row, rows: ParsedMarkdownRow[]): void {
+  const templates: RowTemplate[] = rows.map(row => ({
     text: row.text,
     type: row.type,
-    attributes: row.attributes
+    attributes: row.attributes,
+    format: rowTextFormat(row)
   }))
   const inserted = outline.insertRows(templates, parent)
 
   for (let index = 0; index < inserted.length; index += 1) {
-    const created = inserted[index]
     const source = rows[index]
-    if (source.runs?.length) {
-      applyTextRuns(created.text, source.runs)
-    }
     if (source.children.length) {
-      insertParsedRows(outline, created, source.children)
+      insertParsedRows(outline, inserted[index], source.children)
     }
   }
 }
 
-function applyTextRuns(text: Row['text'], runs: TextAttributeRun[]): void {
-  for (const run of runs) {
-    if (run.end <= run.start) continue
-    text.addAttribute(run.name, run.value ?? '', toTextRange(text.string, [run.start, run.end]))
-  }
+function rowTextFormat(row: Pick<RowTemplate, 'text' | 'type'>): 'plain' | 'markdown' {
+  if (row.type === 'code') return 'plain'
+  if (typeof row.text === 'string' && containsHtmlLikeTag(row.text)) return 'plain'
+  return 'markdown'
 }
 
-function replaceText(
-  text: Row['text'],
-  range: [number, number],
-  value: string
-): void {
-  text.replace(toTextRange(text.string, range), value)
+function containsHtmlLikeTag(text: string): boolean {
+  return /<(?:\/?[A-Za-z_:][^>\n]*|![^>\n]*|\?[^>\n]*)>/.test(text)
 }
 
-function toTextRange(value: string, range: [number, number]): [number, number] {
-  return [
-    stringOffsetToTextOffset(value, range[0]),
-    stringOffsetToTextOffset(value, range[1])
-  ]
-}
-
-function stringOffsetToTextOffset(value: string, offset: number): number {
-  const clamped = Math.max(0, Math.min(offset, value.length))
-  return splitTextCharacters(value.slice(0, clamped)).length
-}
-
-function splitTextCharacters(value: string): string[] {
-  const Segmenter = (Intl as typeof Intl & {
-    Segmenter?: new (
-      locale: string | undefined,
-      options: { granularity: 'grapheme' }
-    ) => { segment(input: string): Iterable<{ segment: string }> }
-  }).Segmenter
-
-  if (!Segmenter) return Array.from(value)
-  return Array.from(
-    new Segmenter(undefined, { granularity: 'grapheme' }).segment(value),
-    part => part.segment
-  )
+function replaceAllText(row: Row, value: string): void {
+  row.text.replace([0, row.text.count], value)
 }
 
 function removeMarkerIfEmpty(outline: Outline, markerRow: Row): void {
-  const hasMeaningfulContent = markerRow.children.some(child => rowHasVisibleContent(child))
+  const hasMeaningfulContent = markerRow.children.some(rowHasVisibleContent)
   if (!hasMeaningfulContent) {
     outline.removeRows([markerRow])
   }
 }
 
 function rowHasVisibleContent(row: Row): boolean {
-  if (row.text.string.trim().length > 0) {
-    return true
-  }
+  if (row.text.string.trim().length > 0) return true
+
   const rowType = String(row.type ?? '')
-  if (rowType.length > 0 && rowType !== 'row' && rowType !== 'body') {
-    return true
-  }
-  return row.children.some(child => rowHasVisibleContent(child))
+  if (rowType.length > 0 && rowType !== 'row' && rowType !== 'body') return true
+
+  return row.children.some(rowHasVisibleContent)
 }

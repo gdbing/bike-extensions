@@ -3,7 +3,6 @@ import { collectInlineReferences, getLastRow, InlineResolver, resolveInlineRefer
 import { isFileUrl } from './inline-path'
 import { Message } from './providers/types'
 import { isDescendant, nextRowAfterSubtree, walkVisibleMarkerRows } from './outline-walk'
-import { attributedTextToMarkdown } from './markdown'
 
 type ParseOptions = {
   inlineResolver?: InlineResolver
@@ -120,7 +119,7 @@ function parseMessageMarker(markerRow: Row, markerName: string): Message {
   }
 
   const formatRowText = (row: Row): string => {
-    const text = attributedTextToMarkdown(row.text)
+    const text = row.text.toMarkdown()
     switch (row.type) {
       case 'heading':
         return `# ${text}`

@@ -19,6 +19,7 @@ export interface TextAttributeRun {
 
 export interface TestText {
   string: string
+  toMarkdown: () => string
   attributeAt?: (name: string, index: number) => string | null
   attributesAt?: (index: number) => Record<string, string>
 }
@@ -46,6 +47,7 @@ export interface OutlineNode {
   link?: string
   attributes?: Record<string, string>
   textAttributes?: TextAttributeRun[]
+  markdown?: string
   children?: OutlineNode[]
 }
 
@@ -54,20 +56,26 @@ export interface BuildResult {
   byKey: Record<string, TestRow>
 }
 
-function makeText(value: string, link?: string, textAttributes?: TextAttributeRun[]): TestText {
+function makeText(
+  value: string,
+  link?: string,
+  textAttributes?: TextAttributeRun[],
+  markdown?: string
+): TestText {
   const runs = textAttributes ? [...textAttributes] : []
   if (link) {
     runs.push({ name: 'a', start: 0, end: value.length, value: link })
   }
 
   if (runs.length === 0) {
-    return { string: value }
+    return { string: value, toMarkdown: () => markdown ?? value }
   }
 
   const normalized = runs.filter(run => run.end > run.start)
 
   return {
     string: value,
+    toMarkdown: () => markdown ?? value,
     attributeAt: (name: string, index: number) => {
       if (index < 0 || index >= value.length) return null
       const match = normalized.find(run => run.name === name && index >= run.start && index < run.end)
@@ -91,7 +99,7 @@ export function buildOutline(nodes: OutlineNode[]): BuildResult {
   let idCounter = 0
   const root: TestRow = {
     id: 'root',
-    text: { string: '' },
+    text: { string: '', toMarkdown: () => '' },
     type: 'row',
     level: 0,
     children: [],
@@ -111,7 +119,7 @@ export function buildOutline(nodes: OutlineNode[]): BuildResult {
     for (const item of items) {
       const row: TestRow = {
         id: `row-${++idCounter}`,
-        text: makeText(item.text, item.link, item.textAttributes),
+        text: makeText(item.text, item.link, item.textAttributes, item.markdown),
         type: item.type ?? 'row',
         level: parent.level + 1,
         parent,

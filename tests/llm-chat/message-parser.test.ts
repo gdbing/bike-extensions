@@ -1268,13 +1268,15 @@ test('converts attributed text to markdown, including inside special rows', () =
         {
           text: richText,
           key: 'rich',
-          textAttributes: richAttributes
+          textAttributes: richAttributes,
+          markdown: '*italic* **bold** `code` ~~strike~~ [link](http://example.com) highlight'
         },
         {
           text: listText,
           type: 'unordered',
           key: 'list',
-          textAttributes: listAttributes
+          textAttributes: listAttributes,
+          markdown: '**bold** item'
         }
       ]
     }

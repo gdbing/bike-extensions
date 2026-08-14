@@ -153,7 +153,7 @@ test('streamResponseToOutline preserves completed rows when new lines stream in'
   assert.strictEqual(assistantRow.children[0], firstLineRow)
 })
 
-test('insertStaticResponse converts markdown rows and inline formatting', () => {
+test('insertStaticResponse converts structural markdown and delegates inline formatting to Bike', () => {
   const userRow = createRow('<user>')
   const outline = new FakeOutline([userRow])
 
@@ -182,13 +182,14 @@ test('insertStaticResponse converts markdown rows and inline formatting', () => 
 
   assert.equal(rows[0].type, 'heading')
   assert.equal(rows[0].text.string, 'Heading')
+  assert.equal(rows[0].format, 'markdown')
 
-  assert.notEqual(rows[1].type, 'heading')
-  assert.equal(rows[1].text.string, '## H2 Heading')
+  assert.equal(rows[1].type, 'heading')
+  assert.equal(rows[1].text.string, 'H2 Heading')
 
   assert.equal(rows[2].type, 'unordered')
-  assert.equal(rows[2].text.string, 'Bullet with bold')
-  assertAttribute(rows[2], 'bold', 'strong')
+  assert.equal(rows[2].text.string, 'Bullet with **bold**')
+  assert.equal(rows[2].format, 'markdown')
 
   assert.equal(rows[3].type, 'unordered')
   assert.equal(rows[3].text.string, 'Star bullet')
@@ -203,8 +204,8 @@ test('insertStaticResponse converts markdown rows and inline formatting', () => 
   assert.equal(rows[6].text.string, 'Second')
 
   assert.equal(rows[7].type, 'quote')
-  assert.equal(rows[7].text.string, 'Quote with italic')
-  assertAttribute(rows[7], 'italic', 'em')
+  assert.equal(rows[7].text.string, 'Quote with *italic*')
+  assert.equal(rows[7].format, 'markdown')
 
   assert.equal(rows[8].type, 'task')
   assert.equal(rows[8].text.string, 'Task one')
@@ -222,10 +223,11 @@ test('insertStaticResponse converts markdown rows and inline formatting', () => 
   assert.equal(rows[11].text.string, 'Task dashed done')
   assertDoneAttribute(rows[11])
 
-  assert.equal(rows[12].text.string, 'Plain code and strike and link')
-  assertAttribute(rows[12], 'code', 'code')
-  assertAttribute(rows[12], 'strike', 's')
-  assertAttribute(rows[12], 'link', 'a', 'http://example.com')
+  assert.equal(
+    rows[12].text.string,
+    'Plain `code` and ~~strike~~ and [link](http://example.com)'
+  )
+  assert.equal(rows[12].format, 'markdown')
 })
 
 test('insertStaticResponse normalizes indentation to the first indent', () => {
@@ -266,9 +268,9 @@ test('insertStaticResponse parses fenced code blocks with indentation', () => {
     '  code 1.1',
     'code 2',
     '```',
-    '```',
+    '~~~',
     'code 3',
-    '```'
+    '~~~'
   ].join('\n')
 
   insertStaticResponse(outline as any, userRow as any, markdown)
@@ -278,6 +280,7 @@ test('insertStaticResponse parses fenced code blocks with indentation', () => {
 
   assert.equal(codeOne.type, 'code')
   assert.equal(codeOne.text.string, 'code 1')
+  assert.equal(codeOne.format, 'plain')
   assert.equal(codeOne.children.length, 1)
   assert.equal(codeOne.children[0].text.string, 'code 1.1')
   assert.equal(codeOne.children[0].type, 'code')
@@ -289,7 +292,25 @@ test('insertStaticResponse parses fenced code blocks with indentation', () => {
   assert.equal(codeThree.text.string, 'code 3')
 })
 
-test('streamResponseToOutline converts markdown rows and inline formatting', async () => {
+test('insertStaticResponse preserves HTML-like text instead of parsing it as Markdown', () => {
+  const userRow = createRow('<user>')
+  const outline = new FakeOutline([userRow])
+
+  insertStaticResponse(
+    outline as any,
+    userRow as any,
+    '<result>value</result>\nUse <T> with **markers**\nNormal **bold**'
+  )
+
+  const rows = outline.root.children[1].children
+  assert.equal(rows[0].text.string, '<result>value</result>')
+  assert.equal(rows[0].format, 'plain')
+  assert.equal(rows[1].text.string, 'Use <T> with **markers**')
+  assert.equal(rows[1].format, 'plain')
+  assert.equal(rows[2].format, 'markdown')
+})
+
+test('streamResponseToOutline delegates inline formatting to Bike', async () => {
   const userRow = createRow('<user>')
   const outline = new FakeOutline([userRow])
 
@@ -303,11 +324,27 @@ test('streamResponseToOutline converts markdown rows and inline formatting', asy
   const [row] = assistantRow.children
 
   assert.equal(row.type, 'unordered')
-  assert.equal(row.text.string, 'Bold item')
-  assertAttribute(row, 'Bold', 'strong')
+  assert.equal(row.text.string, '**Bold** item')
+  assert.equal(row.format, 'markdown')
 })
 
-test('streamResponseToOutline formats markdown after emoji without invalid text ranges', async () => {
+test('streamResponseToOutline preserves HTML-like text as plain text', async () => {
+  const userRow = createRow('<user>')
+  const outline = new FakeOutline([userRow])
+
+  await streamResponseToOutline(
+    outline as any,
+    userRow as any,
+    makeTokenStream('- <result>**value**</result>')
+  )
+
+  const [row] = outline.root.children[1].children
+  assert.equal(row.type, 'unordered')
+  assert.equal(row.text.string, '<result>**value**</result>')
+  assert.equal(row.format, 'plain')
+})
+
+test('streamResponseToOutline passes emoji and markdown through without range conversion', async () => {
   const userRow = createRow('<user>')
   const outline = new FakeOutline([userRow])
 
@@ -320,9 +357,11 @@ test('streamResponseToOutline formats markdown after emoji without invalid text 
   const assistantRow = outline.root.children[1]
   const [row] = assistantRow.children
 
-  assert.equal(row.text.string, 'The Irish Wolfhound 🇮🇪🐺 is bigger than the Great Dane')
-  assertAttribute(row, 'Irish Wolfhound', 'strong')
-  assertAttribute(row, 'Great Dane', 'strong')
+  assert.equal(
+    row.text.string,
+    'The **Irish Wolfhound** 🇮🇪🐺 is bigger than the **Great Dane**'
+  )
+  assert.equal(row.format, 'markdown')
 })
 
 test('streamResponseToOutline formats list markdown with flags after marker deletion', async () => {
@@ -339,9 +378,11 @@ test('streamResponseToOutline formats list markdown with flags after marker dele
   const [row] = assistantRow.children
 
   assert.equal(row.type, 'unordered')
-  assert.equal(row.text.string, 'Tallest: The Irish Wolfhound 🇮🇪🐺. They are giants! 📏')
-  assertAttribute(row, 'Tallest:', 'strong')
-  assertAttribute(row, 'Irish Wolfhound', 'strong')
+  assert.equal(
+    row.text.string,
+    '**Tallest:** The **Irish Wolfhound** 🇮🇪🐺. They are giants! 📏'
+  )
+  assert.equal(row.format, 'markdown')
 })
 
 test('streamResponseToOutline removes fenced code rows and marks code lines', async () => {
@@ -362,6 +403,7 @@ test('streamResponseToOutline removes fenced code rows and marks code lines', as
 
   assert.equal(assistantRow.children[0].type, 'code')
   assert.equal(assistantRow.children[0].text.string, 'code line')
+  assert.equal(assistantRow.children[0].format, 'plain')
 
   assert.equal(assistantRow.children[1].type, 'row')
   assert.equal(assistantRow.children[1].text.string, 'after')
@@ -393,15 +435,6 @@ test('streamResponseToOutline nests rows based on indentation', async () => {
   assert.equal(grandchild.type, 'unordered')
   assert.equal(grandchild.text.string, 'Grandchild')
 })
-
-function assertAttribute(row: FakeRow, fragment: string, name: string, value?: string): void {
-  const index = row.text.string.indexOf(fragment)
-  if (index === -1) {
-    throw new Error(`Missing fragment: ${fragment}`)
-  }
-  const expected = value ?? ''
-  assert.equal(row.text.attributeAt(name, index), expected)
-}
 
 function assertDoneAttribute(row: FakeRow): void {
   const done = row.attributes?.done
