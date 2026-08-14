@@ -1,15 +1,12 @@
 import { CacheWarmCandidate, CacheWarmManager, CacheWarmRequest } from './cache-warm-manager'
 import { buildCandidateFingerprintMap } from './cache-warm-candidates'
 import type { CacheUsage } from './providers/types'
-import type { RowIdentity } from './row-identity'
 
 type TimerHandle = ReturnType<typeof setTimeout>
 
 export interface CacheWarmRuntimeTarget {
   conversationKey: string
-  documentFileUrl: string | null
-  outlineRootId: RowIdentity
-  stopMarkerRowId: RowIdentity
+  contentRevision: number
 }
 
 export interface CacheWarmRuntimeObservation {
@@ -19,12 +16,8 @@ export interface CacheWarmRuntimeObservation {
   candidates: CacheWarmCandidate[]
 }
 
-export interface CacheWarmRuntimeSnapshot {
-  candidates: CacheWarmCandidate[]
-}
-
 type CacheWarmRuntimeDependencies = {
-  getSnapshot: (target: CacheWarmRuntimeTarget) => CacheWarmRuntimeSnapshot | null
+  getContentRevision: () => number
   executeWarmRequest: (request: CacheWarmRequest) => Promise<CacheUsage | null | undefined>
   now?: () => number
   setTimer?: (callback: () => void, delayMs: number) => TimerHandle
@@ -34,17 +27,17 @@ type CacheWarmRuntimeDependencies = {
 
 export class CacheWarmRuntime {
   private readonly manager: CacheWarmManager
-  private readonly getSnapshot: CacheWarmRuntimeDependencies['getSnapshot']
+  private readonly getContentRevision: CacheWarmRuntimeDependencies['getContentRevision']
   private readonly executeWarmRequest: CacheWarmRuntimeDependencies['executeWarmRequest']
   private readonly now: () => number
   private readonly setTimer: (callback: () => void, delayMs: number) => TimerHandle
   private readonly clearTimer: (handle: TimerHandle) => void
-  private readonly targets = new Map<string, CacheWarmRuntimeTarget>()
+  private readonly targets = new Map<string, TrackedCacheWarmTarget>()
   private readonly timers = new Map<string, TimerHandle>()
 
   constructor(dependencies: CacheWarmRuntimeDependencies) {
     this.manager = dependencies.manager ?? new CacheWarmManager()
-    this.getSnapshot = dependencies.getSnapshot
+    this.getContentRevision = dependencies.getContentRevision
     this.executeWarmRequest = dependencies.executeWarmRequest
     this.now = dependencies.now ?? (() => Date.now())
     this.setTimer = dependencies.setTimer ?? ((callback, delayMs) => setTimeout(callback, delayMs))
@@ -55,7 +48,10 @@ export class CacheWarmRuntime {
     target: CacheWarmRuntimeTarget,
     observation: CacheWarmRuntimeObservation
   ): void {
-    this.targets.set(target.conversationKey, target)
+    this.targets.set(target.conversationKey, {
+      target,
+      fingerprintsByCandidateId: buildCandidateFingerprintMap(observation.candidates)
+    })
     const decision = this.manager.recordObservation({
       conversationKey: target.conversationKey,
       observedAt: observation.observedAt,
@@ -116,24 +112,16 @@ export class CacheWarmRuntime {
     this.timers.delete(conversationKey)
     console.log(`LLM Chat: Cache warm timer fired (${conversationKey})`)
 
-    const target = this.targets.get(conversationKey)
-    if (!target) {
+    const tracked = this.targets.get(conversationKey)
+    if (!tracked) {
       console.log(`LLM Chat: Cache warm canceled before refresh (${conversationKey}) reason=no-target`)
       this.clearConversation(conversationKey)
       return
     }
 
-    let snapshot: CacheWarmRuntimeSnapshot | null = null
-    try {
-      snapshot = this.getSnapshot(target)
-    } catch (error) {
-      console.warn('LLM Chat: Failed to build cache warm snapshot', error)
-      this.clearConversation(conversationKey)
-      return
-    }
-    if (!snapshot || snapshot.candidates.length === 0) {
+    if (this.getContentRevision() !== tracked.target.contentRevision) {
       console.log(
-        `LLM Chat: Cache warm canceled (${conversationKey}) reason=no-snapshot-or-candidates`
+        `LLM Chat: Cache warm canceled (${conversationKey}) reason=content-changed`
       )
       this.clearConversation(conversationKey)
       return
@@ -142,7 +130,7 @@ export class CacheWarmRuntime {
     const prepare = this.manager.prepareRefresh({
       conversationKey,
       now: this.now(),
-      currentFingerprintsByCandidateId: buildCandidateFingerprintMap(snapshot.candidates)
+      currentFingerprintsByCandidateId: tracked.fingerprintsByCandidateId
     })
 
     if (prepare.status !== 'ready') {
@@ -160,23 +148,12 @@ export class CacheWarmRuntime {
       return
     }
 
-    const candidate = snapshot.candidates.find(item => item.id === prepare.candidateId)
-    if (!candidate) {
-      console.log(
-        `LLM Chat: Cache warm canceled (${conversationKey}) reason=missing-selected-candidate ` +
-        `candidateId=${prepare.candidateId}`
-      )
-      this.clearConversation(conversationKey)
-      return
-    }
-
     let usage: CacheUsage | null | undefined = null
     try {
       console.log(
-        `LLM Chat: Cache warm executing (${conversationKey}) candidate=${candidate.id} ` +
-        `estimatedInputTokens=${candidate.estimatedInputTokens}`
+        `LLM Chat: Cache warm executing (${conversationKey}) candidate=${prepare.candidateId}`
       )
-      usage = await this.executeWarmRequest(candidate.request)
+      usage = await this.executeWarmRequest(prepare.request)
     } catch (error) {
       console.warn('LLM Chat: Cache warm refresh failed', error)
       this.clearConversation(conversationKey)
@@ -220,4 +197,9 @@ export class CacheWarmRuntime {
     this.targets.delete(conversationKey)
     this.manager.cancelConversation(conversationKey)
   }
+}
+
+type TrackedCacheWarmTarget = {
+  target: CacheWarmRuntimeTarget
+  fingerprintsByCandidateId: Record<string, string>
 }

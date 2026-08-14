@@ -24,9 +24,7 @@ function candidate(id: string, fingerprint: string): CacheWarmCandidate {
 function target(conversationKey: string): CacheWarmRuntimeTarget {
   return {
     conversationKey,
-    documentFileUrl: 'file:///test.bike',
-    outlineRootId: 'root-1',
-    stopMarkerRowId: 'row-1'
+    contentRevision: 1
   }
 }
 
@@ -51,7 +49,7 @@ test('observe replaces existing timer for same conversation key', () => {
       cleared.push(id)
       callbacks.delete(id)
     },
-    getSnapshot: () => null,
+    getContentRevision: () => 1,
     executeWarmRequest: async () => null
   })
 
@@ -92,9 +90,7 @@ test('scheduled refresh executes warm request and stops when cache read is zero'
     clearTimer: (handle) => {
       callbacks.delete(handle as unknown as number)
     },
-    getSnapshot: () => ({
-      candidates: [candidate('m1', 'fp1')]
-    }),
+    getContentRevision: () => 1,
     executeWarmRequest: async () => {
       executeCount += 1
       return { cache_read_input_tokens: 0 }
@@ -139,9 +135,7 @@ test('observe schedules and executes warm request on cache write-only activity',
     clearTimer: (handle) => {
       callbacks.delete(handle as unknown as number)
     },
-    getSnapshot: () => ({
-      candidates: [candidate('m1', 'fp1')]
-    }),
+    getContentRevision: () => 1,
     executeWarmRequest: async () => {
       executeCount += 1
       return { cache_read_input_tokens: 0, cache_creation_input_tokens: 1 }
@@ -163,4 +157,44 @@ test('observe schedules and executes warm request on cache write-only activity',
   await Promise.resolve()
 
   assert.equal(executeCount, 1)
+})
+
+test('scheduled refresh cancels without rebuilding when content changed', async () => {
+  const callbacks = new Map<number, () => void>()
+  let contentRevision = 1
+  let executeCount = 0
+
+  const runtime = new CacheWarmRuntime({
+    manager: new CacheWarmManager({ refreshAfterMs: 10, maxRefreshes: 1 }),
+    now: () => 120,
+    setTimer: (callback) => {
+      callbacks.set(1, () => {
+        callbacks.delete(1)
+        callback()
+      })
+      return 1 as any
+    },
+    clearTimer: () => {
+      callbacks.delete(1)
+    },
+    getContentRevision: () => contentRevision,
+    executeWarmRequest: async () => {
+      executeCount += 1
+      return { cache_read_input_tokens: 1 }
+    }
+  })
+
+  runtime.observe(target('doc::4'), {
+    observedAt: 100,
+    cacheReadInputTokens: 5,
+    cacheWriteInputTokens: 0,
+    candidates: [candidate('m1', 'fp1')]
+  })
+  contentRevision = 2
+
+  callbacks.get(1)?.()
+  await Promise.resolve()
+
+  assert.equal(executeCount, 0)
+  assert.equal(callbacks.size, 0)
 })

@@ -7,6 +7,7 @@ import { streamCompletion } from './providers/anthropic'
 import type { CacheUsage } from './providers/types'
 import { insertStaticResponse, streamResponseToOutline } from './response-inserter'
 import {
+  MARKER_ATTRIBUTE,
   updateMarkerAttributesForChange,
   updateMarkerAttributes
 } from './marker-attributes'
@@ -14,13 +15,10 @@ import { registerStatusInspector, resetStatus, updateCacheStatus } from './statu
 import { applyDefaultSystemMessage } from './system-message'
 import { runChatCommand, getResponseMarkerText } from './chat-command'
 import { openInlineDocumentsIfNeeded } from './inline-opener'
-import type { RowIdentity } from './row-identity'
-import { rowMatchesIdentity, stableRowIdentity } from './row-identity'
+import { stableRowIdentity } from './row-identity'
 import { buildCacheWarmCandidates, WarmRequestOptions } from './cache-warm-candidates'
 import {
-  CacheWarmRuntime,
-  CacheWarmRuntimeSnapshot,
-  CacheWarmRuntimeTarget
+  CacheWarmRuntime
 } from './cache-warm-runtime'
 import { registerSettings } from './settings-controller'
 
@@ -28,6 +26,7 @@ import { registerSettings } from './settings-controller'
 const INSTANCE_ID = Math.random().toString(36).slice(2, 8)
 let canOpenURL = false
 let cacheWarmRuntime: CacheWarmRuntime | null = null
+let outlineContentRevision = 0
 
 async function sendMessageCommandAsync(context: CommandContext): Promise<void> {
   const editor = context.editor
@@ -83,9 +82,7 @@ async function sendMessageCommandAsync(context: CommandContext): Promise<void> {
       cacheWarmRuntime.observe(
         {
           conversationKey,
-          documentFileUrl: originDocumentFileUrl,
-          outlineRootId: stableRowIdentity(editor.outline.root),
-          stopMarkerRowId: stableRowIdentity(stopMarkerRow)
+          contentRevision: outlineContentRevision
         },
         {
           observedAt: requestStartedAt,
@@ -217,7 +214,7 @@ export async function activate(context: AppExtensionContext) {
   canOpenURL = context.permissions.contains('openURL')
   registerSettings(context)
   cacheWarmRuntime = new CacheWarmRuntime({
-    getSnapshot: (target) => buildCacheWarmSnapshot(target),
+    getContentRevision: () => outlineContentRevision,
     executeWarmRequest: async (request) => {
       let latestUsage: CacheUsage | null | undefined = null
       const tokenGenerator = streamCompletion(request.messages, {
@@ -248,6 +245,9 @@ export async function activate(context: AppExtensionContext) {
     const outline = editor.outline
     updateMarkerAttributes(outline.root)
     outlineObserver = outline.observeChanges((change) => {
+      if (changeAffectsConversationContent(change)) {
+        outlineContentRevision += 1
+      }
       updateMarkerAttributesForChange(outline, change)
     })
   }
@@ -298,6 +298,25 @@ export async function activate(context: AppExtensionContext) {
     },
     priority: 100
   })
+}
+
+function changeAffectsConversationContent(
+  change: Parameters<typeof updateMarkerAttributesForChange>[1]
+): boolean {
+  switch (change.type) {
+    case 'rowChanged':
+      return !(
+        change.change.type === 'setAttribute' &&
+        change.change.name === MARKER_ATTRIBUTE
+      ) && change.change.type !== 'setPersistentId'
+    case 'siblingsInserted':
+    case 'siblingsRemoved':
+    case 'siblingsMoved':
+    case 'reload':
+      return true
+    default:
+      return false
+  }
 }
 
 function getEditorDocumentFileUrl(editor: OutlineEditor): string | null {
@@ -409,79 +428,4 @@ function resolveWarmRequestOptions(
     temperature: settings.temperature,
     reasoningEffort: settings.reasoningEffort
   }
-}
-
-function buildCacheWarmSnapshot(target: CacheWarmRuntimeTarget): CacheWarmRuntimeSnapshot | null {
-  let config: ExtensionConfig
-  try {
-    config = getConfig()
-  } catch {
-    return null
-  }
-
-  const root = getCacheWarmRoot(target)
-  if (!root) return null
-
-  const stopRow = findRowById(root, target.stopMarkerRowId)
-  if (!stopRow) return null
-
-  let messages
-  let settings
-  try {
-    messages = parseMessages(root, stopRow, {
-      inlineResolver: createInlineResolver(),
-      inlineBaseUrl: target.documentFileUrl
-    })
-    settings = parseConversationSettings(root, stopRow)
-  } catch {
-    return null
-  }
-  if (settings.errors.length > 0) {
-    return null
-  }
-  if (messages.length === 0) {
-    return null
-  }
-
-  messages = applyDefaultSystemMessage(messages, config.defaultSystemMessage)
-  if (!messages.some(message => message.role === 'user')) {
-    return null
-  }
-
-  const candidates = buildCacheWarmCandidates(
-    messages,
-    resolveWarmRequestOptions(settings, config)
-  )
-  if (candidates.length === 0) {
-    return null
-  }
-
-  return { candidates }
-}
-
-function getCacheWarmRoot(target: CacheWarmRuntimeTarget): Row | null {
-  if (target.documentFileUrl) {
-    return getOpenDocumentRoot(target.documentFileUrl)
-  }
-
-  for (const doc of bike.documents) {
-    for (const window of doc.windows) {
-      const editor = window.currentOutlineEditor
-      if (!editor) continue
-      if (rowMatchesIdentity(editor.outline.root, target.outlineRootId)) {
-        return editor.outline.root
-      }
-    }
-  }
-
-  return null
-}
-
-function findRowById(root: Row, rowId: RowIdentity): Row | null {
-  let row: Row | undefined = root.firstChild
-  while (row) {
-    if (rowMatchesIdentity(row, rowId)) return row
-    row = row.nextInOutline
-  }
-  return null
 }
