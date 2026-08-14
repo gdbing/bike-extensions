@@ -64,3 +64,24 @@ test('fingerprints change when candidate request content changes', () => {
 
   assert.notEqual(baseMap['m2'], changedMap['m2'])
 })
+
+test('candidate fingerprints depend only on their request prefix', () => {
+  const prefix: Message[] = [
+    { role: 'system', content: 'rules\n' },
+    { role: 'user', content: 'hello\n' }
+  ]
+  const extended: Message[] = [
+    ...prefix,
+    { role: 'assistant', content: 'world\n' },
+    { role: 'user', content: 'follow-up\n' }
+  ]
+
+  const prefixMap = buildCandidateFingerprintMap(
+    buildCacheWarmCandidates(prefix, { model: 'claude-haiku-4-5' })
+  )
+  const extendedMap = buildCandidateFingerprintMap(
+    buildCacheWarmCandidates(extended, { model: 'claude-haiku-4-5' })
+  )
+
+  assert.equal(prefixMap['m1'], extendedMap['m1'])
+})

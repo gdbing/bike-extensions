@@ -8,26 +8,39 @@ export type WarmRequestOptions = Pick<
 >
 
 const MAX_RECENT_USER_CACHE_CANDIDATES = 4
+const FNV_OFFSET_BASIS = 0x811c9dc5
 
 export function buildCacheWarmCandidates(
   messages: Message[],
   options: WarmRequestOptions
 ): CacheWarmCandidate[] {
-  const candidateIndexes = collectCacheCandidateIndexes(messages)
-  return candidateIndexes.map((messageIndex) => {
-    const prefixMessages = messages.slice(0, messageIndex + 1).map(cloneMessage)
+  const candidateIndexes = new Set(collectCacheCandidateIndexes(messages))
+  const candidates: CacheWarmCandidate[] = []
+  const prefixMessages: Message[] = []
+  let totalChars = 0
+  let fingerprint = fingerprintOptions(options)
+
+  for (let messageIndex = 0; messageIndex < messages.length; messageIndex += 1) {
+    const message = cloneMessage(messages[messageIndex])
+    prefixMessages.push(message)
+    totalChars += message.content.length
+    fingerprint = appendMessageFingerprint(fingerprint, message)
+
+    if (!candidateIndexes.has(messageIndex)) continue
     const request: CacheWarmRequest = {
       ...options,
       maxTokens: WARM_REQUEST_MAX_TOKENS,
-      messages: prefixMessages
+      messages: prefixMessages.slice()
     }
-    return {
+    candidates.push({
       id: `m${messageIndex}`,
-      estimatedInputTokens: estimateTokens(prefixMessages),
-      contentFingerprint: fingerprintRequest(request),
+      estimatedInputTokens: Math.max(1, Math.ceil(totalChars / 4)),
+      contentFingerprint: formatFingerprint(fingerprint),
       request
-    }
-  })
+    })
+  }
+
+  return candidates
 }
 
 export function buildCandidateFingerprintMap(
@@ -53,34 +66,28 @@ function collectCacheCandidateIndexes(messages: Message[]): number[] {
   return userIndexes.slice(-MAX_RECENT_USER_CACHE_CANDIDATES)
 }
 
-function estimateTokens(messages: Message[]): number {
-  let totalChars = 0
-  for (const message of messages) {
-    totalChars += message.content.length
-  }
-  return Math.max(1, Math.ceil(totalChars / 4))
+function fingerprintOptions(options: WarmRequestOptions): number {
+  return appendFingerprint(FNV_OFFSET_BASIS, JSON.stringify({
+    model: options.model ?? null,
+    provider: options.provider ?? null,
+    temperature: options.temperature ?? null,
+    reasoningEffort: options.reasoningEffort ?? null
+  }))
 }
 
-function fingerprintRequest(request: CacheWarmRequest): string {
-  const payload = {
-    model: request.model ?? null,
-    provider: request.provider ?? null,
-    temperature: request.temperature ?? null,
-    reasoningEffort: request.reasoningEffort ?? null,
-    messages: request.messages.map(message => ({
-      role: message.role,
-      content: message.content
-    }))
-  }
-  return hashString(JSON.stringify(payload))
+function appendMessageFingerprint(hash: number, message: Message): number {
+  return appendFingerprint(hash, JSON.stringify([message.role, message.content]))
 }
 
-function hashString(value: string): string {
-  let hash = 0x811c9dc5
+function appendFingerprint(hash: number, value: string): number {
   for (let index = 0; index < value.length; index += 1) {
     hash ^= value.charCodeAt(index)
     hash = Math.imul(hash, 0x01000193)
   }
+  return hash
+}
+
+function formatFingerprint(hash: number): string {
   return (hash >>> 0).toString(16).padStart(8, '0')
 }
 
