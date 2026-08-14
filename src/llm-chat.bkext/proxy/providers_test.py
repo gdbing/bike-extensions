@@ -12,7 +12,13 @@ from providers import (
     borrow_codex_key,
     merge_same_role_runs,
 )
-from server import get_provider_for_model, get_request_api_key, strip_json_comments
+from server import (
+    CONFIG,
+    get_provider_for_model,
+    get_request_api_key,
+    strip_json_comments,
+    validate_config,
+)
 
 
 class MergeSameRoleRunsTests(unittest.TestCase):
@@ -54,11 +60,13 @@ class MergeSameRoleRunsTests(unittest.TestCase):
 
 
 class ProviderRoutingTests(unittest.TestCase):
-    def test_uses_configured_provider_for_openrouter_model(self) -> None:
-        self.assertEqual(get_provider_for_model("moonshotai/kimi-k2.6"), "openrouter")
-
-    def test_uses_configured_provider_for_openai_codex_model(self) -> None:
-        self.assertEqual(get_provider_for_model("gpt-5.5"), "openai-codex")
+    def test_uses_configured_provider_for_every_model(self) -> None:
+        for model in CONFIG["models"]:
+            with self.subTest(model=model["name"]):
+                self.assertEqual(
+                    get_provider_for_model(model["name"]),
+                    model["provider"],
+                )
 
     def test_preserves_legacy_heuristic_fallback_for_unconfigured_models(self) -> None:
         self.assertEqual(get_provider_for_model("claude-test-model"), "anthropic")
@@ -73,6 +81,25 @@ class ConfigLoadingTests(unittest.TestCase):
             strip_json_comments(text),
             '{"url": "https://example.com//path", "model": "gpt"} \n',
         )
+
+    def test_validates_model_catalog_semantics(self) -> None:
+        config = {
+            "server": {"protocol": "http", "host": "127.0.0.1", "port": 3033},
+            "pollingIntervalMs": 200,
+            "requestDefaults": {"model": "missing-default", "maxTokens": 4096},
+            "models": [
+                {"name": "duplicate", "provider": "anthropic"},
+                {"name": "duplicate", "provider": "unsupported"},
+            ],
+            "ui": {"showErrorsInOutline": True},
+        }
+
+        with self.assertRaisesRegex(RuntimeError, "name must be unique") as error:
+            validate_config(config)
+
+        message = str(error.exception)
+        self.assertIn("provider is not supported", message)
+        self.assertIn("requestDefaults.model must appear in models", message)
 
 
 class RequestApiKeyTests(unittest.TestCase):

@@ -10,6 +10,13 @@ export interface ModelDefinition {
 
 export type ProviderName = 'anthropic' | 'openai' | 'openai-codex' | 'openrouter'
 
+const PROVIDER_NAMES = new Set<ProviderName>([
+  'anthropic',
+  'openai',
+  'openai-codex',
+  'openrouter'
+])
+
 export interface ExtensionConfig {
   server: {
     protocol: 'http' | 'https'
@@ -100,14 +107,28 @@ function assertConfig(value: PartialConfig): asserts value is ExtensionConfig {
   if (!Array.isArray(value.models) || value.models.length === 0) {
     errors.push('models must be a non-empty array')
   } else {
+    const modelNames = new Set<string>()
     value.models.forEach((model, index) => {
       if (!isNonEmptyString(model?.name)) {
         errors.push(`models[${index}].name must be a non-empty string`)
+      } else if (modelNames.has(model.name)) {
+        errors.push(`models[${index}].name must be unique`)
+      } else {
+        modelNames.add(model.name)
       }
       if (!isNonEmptyString(model?.provider)) {
         errors.push(`models[${index}].provider must be a non-empty string`)
+      } else if (!PROVIDER_NAMES.has(model.provider as ProviderName)) {
+        errors.push(`models[${index}].provider is not supported`)
       }
     })
+
+    if (
+      isNonEmptyString(value.requestDefaults?.model) &&
+      !modelNames.has(value.requestDefaults.model)
+    ) {
+      errors.push('requestDefaults.model must appear in models')
+    }
   }
 
   if (!value.ui || typeof value.ui !== 'object') {

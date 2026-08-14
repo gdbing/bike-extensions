@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { getBundledConfig } from '../../src/llm-chat.bkext/app/config'
 import { streamCompletion } from '../../src/llm-chat.bkext/app/providers/anthropic'
 import { test } from './test-harness'
 
@@ -85,13 +86,15 @@ test('streamCompletion infers provider from the resolved default model', async (
   const originalFetch = globalThis.fetch
   const originalBike = (globalThis as typeof globalThis & { bike?: unknown }).bike
   const requests: Array<{ url: string; init?: RequestInit }> = []
+  const configuredModel = getBundledConfig().models[0]
+  assert.ok(configuredModel)
 
   ;(globalThis as typeof globalThis & {
     bike?: { defaults: { get: (key: string) => unknown } }
   }).bike = {
     defaults: {
       get(key: string): unknown {
-        if (key === 'defaultModel') return 'moonshotai/kimi-k2.6'
+        if (key === 'defaultModel') return configuredModel.name
         return undefined
       }
     }
@@ -139,8 +142,8 @@ test('streamCompletion infers provider from the resolved default model', async (
   assert.ok(chatRequest)
   assert.deepEqual(JSON.parse(String(chatRequest.init?.body)), {
     messages: [{ role: 'user', content: 'Hello' }],
-    model: 'moonshotai/kimi-k2.6',
+    model: configuredModel.name,
     maxTokens: 4096,
-    provider: 'openrouter'
+    provider: configuredModel.provider
   })
 })

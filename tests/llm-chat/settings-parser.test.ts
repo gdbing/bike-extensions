@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { ModelDefinition } from '../../src/llm-chat.bkext/app/config'
+import { getBundledConfig, ModelDefinition } from '../../src/llm-chat.bkext/app/config'
 import { parseConversationSettings } from '../../src/llm-chat.bkext/app/settings-parser'
 import { buildOutline } from './outline-builder'
 import { test } from './test-harness'
@@ -40,11 +40,14 @@ test('resolves <model> against configured models and sets provider', () => {
 })
 
 test('resolves <model> using config defaults when no model list is provided', () => {
+  const configuredModel = getBundledConfig().models[0]
+  assert.ok(configuredModel)
+
   const { root, byKey } = buildOutline([
     {
       text: '<model>',
       key: 'model',
-      children: [{ text: 'sonnet 4.6', key: 'model-value' }]
+      children: [{ text: configuredModel.name, key: 'model-value' }]
     },
     {
       text: '<user>',
@@ -58,8 +61,8 @@ test('resolves <model> using config defaults when no model list is provided', ()
 
   const result = parseConversationSettings(root as any, stopRow as any)
 
-  assert.equal(result.model, 'claude-sonnet-4-6')
-  assert.equal(result.provider, 'anthropic')
+  assert.equal(result.model, configuredModel.name)
+  assert.equal(result.provider, configuredModel.provider)
   assert.deepEqual(result.errors, [])
 })
 

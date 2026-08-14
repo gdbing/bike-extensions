@@ -31,6 +31,7 @@ sessions_lock = threading.Lock()
 api_key_cache = {}
 
 CONFIG_PATH = Path(__file__).resolve().parent.parent / "config.json"
+SUPPORTED_PROVIDERS = {"anthropic", "openai", "openai-codex", "openrouter"}
 
 
 def load_config() -> dict:
@@ -122,14 +123,31 @@ def validate_config(config: dict) -> None:
     if not isinstance(models, list) or len(models) == 0:
         errors.append("models must be a non-empty array")
     else:
+        model_names = set()
         for index, model in enumerate(models):
             if not isinstance(model, dict):
                 errors.append(f"models[{index}] must be an object")
                 continue
-            if not _is_non_empty_string(model.get("name")):
+            name = model.get("name")
+            provider = model.get("provider")
+            if not _is_non_empty_string(name):
                 errors.append(f"models[{index}].name must be a non-empty string")
-            if not _is_non_empty_string(model.get("provider")):
+            elif name in model_names:
+                errors.append(f"models[{index}].name must be unique")
+            else:
+                model_names.add(name)
+            if not _is_non_empty_string(provider):
                 errors.append(f"models[{index}].provider must be a non-empty string")
+            elif provider not in SUPPORTED_PROVIDERS:
+                errors.append(f"models[{index}].provider is not supported")
+
+        default_model = (
+            request_defaults.get("model")
+            if isinstance(request_defaults, dict)
+            else None
+        )
+        if _is_non_empty_string(default_model) and default_model not in model_names:
+            errors.append("requestDefaults.model must appear in models")
 
     ui = config.get("ui")
     if not isinstance(ui, dict):

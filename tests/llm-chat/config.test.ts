@@ -78,6 +78,58 @@ test('getConfig rejects server hosts not allowed by manifest', () => {
   }
 })
 
+test('getBundledConfig validates model catalog semantics', () => {
+  const configPath = getConfigJsonPath()
+  const manifestPath = getTestManifestPath()
+  const configModulePath = getConfigModulePath()
+
+  const originalConfig = require.cache[configPath]
+  const originalManifest = require.cache[manifestPath]
+  const originalConfigModule = require.cache[configModulePath]
+
+  try {
+    stubModule(configPath, {
+      server: {
+        protocol: 'http',
+        host: '127.0.0.1',
+        port: 3033
+      },
+      pollingIntervalMs: 200,
+      requestDefaults: {
+        model: 'missing-default',
+        maxTokens: 4096
+      },
+      models: [
+        { name: 'duplicate', provider: 'anthropic' },
+        { name: 'duplicate', provider: 'unsupported' }
+      ],
+      ui: {
+        showErrorsInOutline: true
+      }
+    })
+    stubModule(manifestPath, { host_permissions: ['http://127.0.0.1/*'] })
+    delete require.cache[configModulePath]
+
+    const { getBundledConfig } =
+      require(configModulePath) as typeof import('../../src/llm-chat.bkext/app/config')
+
+    assert.throws(
+      () => getBundledConfig(),
+      (error: unknown) => {
+        assert.ok(error instanceof Error)
+        assert.match(error.message, /name must be unique/)
+        assert.match(error.message, /provider is not supported/)
+        assert.match(error.message, /requestDefaults\.model must appear in models/)
+        return true
+      }
+    )
+  } finally {
+    restoreModule(configPath, originalConfig)
+    restoreModule(manifestPath, originalManifest)
+    restoreModule(configModulePath, originalConfigModule)
+  }
+})
+
 test('getBundledConfig decodes escaped default system message line breaks', () => {
   const configModulePath = getConfigModulePath()
   const originalConfigModule = require.cache[configModulePath]
