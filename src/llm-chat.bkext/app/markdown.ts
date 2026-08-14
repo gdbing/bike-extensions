@@ -47,36 +47,6 @@ export function attributedTextToMarkdown(text: AttributedString): string {
   const value = text.string
   if (!value) return ''
 
-  const getAttribute = (name: string, index: number): string | null => {
-    if (typeof text.attributesAt === 'function') {
-      const attributes = text.attributesAt(index, 'downstream')
-      if (Object.prototype.hasOwnProperty.call(attributes, name)) {
-        const value = attributes[name]
-        return value == null ? '' : value
-      }
-    }
-    if (typeof text.attributeAt === 'function') {
-      const value = text.attributeAt(name, index, 'downstream')
-      return value == null ? null : value
-    }
-    return null
-  }
-
-  const stateAt = (index: number): InlineState => {
-    const strong = getAttribute('strong', index) !== null
-    const em = getAttribute('em', index) !== null
-    const code = getAttribute('code', index) !== null
-    const strike = getAttribute('s', index) !== null
-    const link = getAttribute('a', index)
-    return {
-      strong,
-      em,
-      code,
-      strike,
-      link
-    }
-  }
-
   const openMarkers = (prev: InlineState, next: InlineState): string => {
     let result = ''
     if (prev.link !== next.link && next.link) {
@@ -99,21 +69,65 @@ export function attributedTextToMarkdown(text: AttributedString): string {
     return result
   }
 
-  let output = ''
+  const output: string[] = []
   let previous = EMPTY_STATE
 
-  for (let index = 0; index < value.length; index += 1) {
-    const next = stateAt(index)
+  for (const run of attributedTextRuns(text, value)) {
+    const next = inlineStateForAttributes(run.attributes)
     if (!statesEqual(previous, next)) {
-      output += closeMarkers(previous, next)
-      output += openMarkers(previous, next)
+      output.push(closeMarkers(previous, next), openMarkers(previous, next))
       previous = next
     }
-    output += value[index]
+    output.push(run.value)
   }
 
-  output += closeMarkers(previous, EMPTY_STATE)
-  return output
+  output.push(closeMarkers(previous, EMPTY_STATE))
+  return output.join('')
+}
+
+type AttributedTextRun = {
+  value: string
+  attributes: Record<string, string>
+}
+
+function* attributedTextRuns(
+  text: AttributedString,
+  value: string
+): Generator<AttributedTextRun> {
+  if (typeof text.attributesAt === 'function') {
+    let index = 0
+    while (index < value.length) {
+      const effectiveRange: [number, number] = [index, index + 1]
+      const attributes = text.attributesAt(index, 'downstream', effectiveRange)
+      const end = Math.min(value.length, Math.max(index + 1, effectiveRange[1]))
+      yield { value: value.slice(index, end), attributes }
+      index = end
+    }
+    return
+  }
+
+  for (let index = 0; index < value.length; index += 1) {
+    const attributes: Record<string, string> = {}
+    for (const name of ['strong', 'em', 'code', 's', 'a'] as const) {
+      const attribute = text.attributeAt?.(name, index, 'downstream')
+      if (attribute !== undefined && attribute !== null) {
+        attributes[name] = attribute
+      }
+    }
+    yield { value: value[index], attributes }
+  }
+}
+
+function inlineStateForAttributes(attributes: Record<string, string>): InlineState {
+  return {
+    strong: Object.prototype.hasOwnProperty.call(attributes, 'strong'),
+    em: Object.prototype.hasOwnProperty.call(attributes, 'em'),
+    code: Object.prototype.hasOwnProperty.call(attributes, 'code'),
+    strike: Object.prototype.hasOwnProperty.call(attributes, 's'),
+    link: Object.prototype.hasOwnProperty.call(attributes, 'a')
+      ? attributes['a'] ?? ''
+      : null
+  }
 }
 
 export function parseMarkdownLineTokens(line: string): {

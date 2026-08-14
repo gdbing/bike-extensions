@@ -25,6 +25,21 @@ test('attributedTextToMarkdown uses downstream affinity with attributesAt', () =
   assert.equal(markdown, 'normal *italic* normal')
 })
 
+test('attributedTextToMarkdown queries once per effective attribute run', () => {
+  const text = 'normal italic normal'
+  let queryCount = 0
+  const attributed = makeAttributesOnlyAttributedText(text, [
+    { name: 'em', start: 7, end: 13, value: '' }
+  ], () => {
+    queryCount += 1
+  })
+
+  const markdown = attributedTextToMarkdown(attributed)
+
+  assert.equal(markdown, 'normal *italic* normal')
+  assert.equal(queryCount, 3)
+})
+
 type Run = {
   name: string
   start: number
@@ -53,15 +68,34 @@ function makeAttributedText(text: string, runs: Run[]): AttributedString {
   } as AttributedString
 }
 
-function makeAttributesOnlyAttributedText(text: string, runs: Run[]): AttributedString {
+function makeAttributesOnlyAttributedText(
+  text: string,
+  runs: Run[],
+  onQuery?: () => void
+): AttributedString {
   return {
     string: text,
-    attributesAt(index: number, affinity?: 'upstream' | 'downstream') {
+    attributesAt(
+      index: number,
+      affinity?: 'upstream' | 'downstream',
+      effectiveRange?: [number, number]
+    ) {
+      onQuery?.()
       const attributes: Record<string, string> = {}
       for (const run of runs) {
         if (hasAttribute(index, run, affinity)) {
           attributes[run.name] = run.value ?? ''
         }
+      }
+      if (effectiveRange) {
+        const boundaries = new Set([0, text.length])
+        for (const run of runs) {
+          boundaries.add(run.start)
+          boundaries.add(run.end)
+        }
+        const ordered = [...boundaries].sort((a, b) => a - b)
+        effectiveRange[0] = ordered.findLast(boundary => boundary <= index) ?? index
+        effectiveRange[1] = ordered.find(boundary => boundary > index) ?? text.length
       }
       return attributes
     }
