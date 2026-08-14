@@ -5,18 +5,6 @@ export interface Message {
   content: string
 }
 
-export interface CacheUsage {
-  cache_read_input_tokens?: number
-  cache_creation_input_tokens?: number
-  input_tokens?: number
-  output_tokens?: number
-  [key: string]: unknown
-}
-
-export interface StreamStatus {
-  usage?: CacheUsage | null
-}
-
 export interface StreamOptions {
   model?: string
   maxTokens?: number
@@ -24,5 +12,4 @@ export interface StreamOptions {
   provider?: ProviderName
   apiKey?: string
   reasoningEffort?: 'none' | 'low' | 'medium' | 'high'
-  onStatus?: (status: StreamStatus) => void
 }

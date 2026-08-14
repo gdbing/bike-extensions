@@ -86,6 +86,7 @@ Edit `src/llm-chat.bkext/config.json` to adjust:
 - the proxy server URL
 - port
 - polling interval
+- whether Anthropic prompt caching is enabled
 - baseline request defaults
 - the baseline default system message
 - the ordered model list
@@ -98,7 +99,7 @@ The server host must also be allowed by `src/llm-chat.bkext/manifest.json` `host
 
 `ui.showErrorsInOutline` is the `config.json` fallback for whether errors are inserted into the outline as `<error>` blocks (they are not parsed as assistant messages).
 
-The cache inspector countdown tracks the short 5-minute cache window used by automatic prompt caching.
+Set `anthropicPromptCaching` to `true` to use Anthropic's automatic prompt caching with a one-hour TTL. If the setting is absent or `false`, Anthropic requests are sent without `cache_control`.
 
 The default system message is only applied when no `<system>` marker appears before the cursor.
 
@@ -140,6 +141,7 @@ After pressing `Shift+Cmd+L`, a model-named block will be added with the respons
 - Note-type rows are treated as comments (excluded from messages)
 - Strict nesting: only indented content is included in messages
 - Configurable server endpoint, polling interval, model list, and fallback defaults (`config.json`)
+- Optional one-hour Anthropic prompt caching (`config.json`)
 - Bike Settings overrides for default model, max tokens, default system message, and outline error reporting
 
 ### Message Parser Rules
@@ -192,8 +194,8 @@ This polling design exists because the Bike extension runtime did not expose `Re
 
 ## API (local server)
 
-- **POST** `/chat` — body: `{ messages, model?, maxTokens?, temperature?, provider?, reasoningEffort? }` → `{ sessionId }`
-- **GET** `/chunks/{sessionId}` — returns `{ chunks: string[], done: boolean, error: string | null, usage?: { cache_read_input_tokens?: number, cache_creation_input_tokens?: number, input_tokens?: number, output_tokens?: number, ... } }`
+- **POST** `/chat` — body: `{ messages, model?, maxTokens?, temperature?, provider?, reasoningEffort?, anthropicPromptCaching? }` → `{ sessionId }`
+- **GET** `/chunks/{sessionId}` — returns `{ chunks: string[], done: boolean, error: string | null }`
 
 ## Testing
 

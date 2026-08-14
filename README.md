@@ -68,8 +68,7 @@ Everything outside the core chat loop is supporting functionality. Current examp
 - Multiple provider support.
 - Model aliases and per-conversation configuration markers.
 - Inline document expansion.
-- Prompt cache warming.
-- Inspector status UI.
+- Optional Anthropic prompt caching.
 - Marker styling.
 - Convenience commands and default keybindings.
 
@@ -102,13 +101,13 @@ existing implementation:
   `json()`, but not a `ReadableStream`/response body API for incremental provider
   streaming from the extension.
 - The proxy already bridges provider streaming into the extension's polling
-  model and carries usage metadata needed by cache status and cache warming.
+  model.
 - Bike exposes a Keychain API for provider secrets. Passing those keys to the
   proxy per request keeps the LaunchAgent simple while preserving `llm` CLI and
   environment-variable fallbacks for development/manual runs.
 - Provider-specific behavior is non-trivial: Anthropic system prompts and prompt
-  caching, OpenAI Responses API shape, OpenRouter routing, SSE parsing, errors,
-  and usage propagation all live behind this boundary.
+  caching, OpenAI Responses API shape, OpenRouter routing, SSE parsing, and
+  errors all live behind this boundary.
 
 Near-term simplification should tighten this boundary rather than remove it:
 

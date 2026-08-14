@@ -20,6 +20,7 @@ const BASE_CONFIG: ExtensionConfig = {
     port: 3033
   },
   pollingIntervalMs: 200,
+  anthropicPromptCaching: true,
   requestDefaults: {
     model: 'claude-haiku-4-5',
     maxTokens: 4096
@@ -76,6 +77,7 @@ test('effective config overlays valid Bike defaults and preserves proxy config',
   assert.equal(effective.ui.showErrorsInOutline, false)
   assert.deepEqual(effective.server, BASE_CONFIG.server)
   assert.equal(effective.pollingIntervalMs, BASE_CONFIG.pollingIntervalMs)
+  assert.equal(effective.anthropicPromptCaching, true)
   assert.deepEqual(effective.models, BASE_CONFIG.models)
   assert.deepEqual(effective.ui.markerColors, BASE_CONFIG.ui.markerColors)
 })

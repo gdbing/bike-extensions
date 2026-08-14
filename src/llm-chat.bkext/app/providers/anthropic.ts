@@ -79,7 +79,6 @@ export async function* streamCompletion(
   const provider = options.provider ?? resolveProviderForModel(model, config.models)
   const apiKey = options.apiKey ?? readProviderApiKey(provider)
   const reasoningEffort = options.reasoningEffort
-  const onStatus = options.onStatus
 
   // Start chat session
   const startPayload: Record<string, unknown> = {
@@ -100,6 +99,10 @@ export async function* streamCompletion(
 
   if (provider) {
     startPayload['provider'] = provider
+  }
+
+  if (config.anthropicPromptCaching === true) {
+    startPayload['anthropicPromptCaching'] = true
   }
 
   if (apiKey) {
@@ -131,15 +134,11 @@ export async function* streamCompletion(
       throw await buildHttpError(pollResponse)
     }
 
-    const { chunks, done, error, usage } = await pollResponse.json()
+    const { chunks, done, error } = await pollResponse.json()
 
     if (error) {
       throw new Error(error)
     }
-    if (usage && onStatus) {
-      onStatus({ usage })
-    }
-
     // Yield all new chunks
     for (const chunk of chunks) {
       yield chunk

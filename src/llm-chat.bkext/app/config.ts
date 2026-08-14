@@ -24,6 +24,7 @@ export interface ExtensionConfig {
     port: number
   }
   pollingIntervalMs: number
+  anthropicPromptCaching?: boolean
   requestDefaults: {
     model: string
     maxTokens: number
@@ -87,6 +88,13 @@ function assertConfig(value: PartialConfig): asserts value is ExtensionConfig {
 
   if (!isNumber(value.pollingIntervalMs)) {
     errors.push('pollingIntervalMs must be a number')
+  }
+
+  if (
+    value.anthropicPromptCaching !== undefined &&
+    typeof value.anthropicPromptCaching !== 'boolean'
+  ) {
+    errors.push('anthropicPromptCaching must be a boolean')
   }
 
   if (!value.requestDefaults || typeof value.requestDefaults !== 'object') {

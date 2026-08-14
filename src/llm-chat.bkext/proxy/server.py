@@ -110,6 +110,10 @@ def validate_config(config: dict) -> None:
     if not _is_number(config.get("pollingIntervalMs")):
         errors.append("pollingIntervalMs must be a number")
 
+    anthropic_prompt_caching = config.get("anthropicPromptCaching")
+    if anthropic_prompt_caching is not None and not isinstance(anthropic_prompt_caching, bool):
+        errors.append("anthropicPromptCaching must be a boolean")
+
     request_defaults = config.get("requestDefaults")
     if not isinstance(request_defaults, dict):
         errors.append("Missing requestDefaults configuration")
@@ -312,6 +316,11 @@ class ProxyHandler(BaseHTTPRequestHandler):
                 self.send_json({"error": f"No provider registered for {provider_name}"}, 400)
                 return
 
+            anthropic_prompt_caching = (
+                provider.name == "anthropic"
+                and body.get("anthropicPromptCaching") is True
+            )
+
             api_key = get_request_api_key(body)
             if not api_key and provider.requires_api_key:
                 api_key = get_api_key(provider.name)
@@ -334,7 +343,6 @@ class ProxyHandler(BaseHTTPRequestHandler):
                     "chunks": [],
                     "done": False,
                     "error": None,
-                    "usage": None,
                     "last_access": time.time(),
                     "condition": threading.Condition(sessions_lock)
                 }
@@ -342,7 +350,18 @@ class ProxyHandler(BaseHTTPRequestHandler):
             # Start streaming in background thread
             thread = threading.Thread(
                 target=provider.stream,
-                args=(session_id, messages, api_key, model, max_tokens, temperature, reasoning_effort, sessions, sessions_lock)
+                args=(
+                    session_id,
+                    messages,
+                    api_key,
+                    model,
+                    max_tokens,
+                    temperature,
+                    reasoning_effort,
+                    anthropic_prompt_caching,
+                    sessions,
+                    sessions_lock,
+                )
             )
             thread.daemon = True
             thread.start()
@@ -372,7 +391,6 @@ class ProxyHandler(BaseHTTPRequestHandler):
                 session["chunks"] = []
                 done = session["done"]
                 error = session["error"]
-                usage = session.get("usage")
 
                 # Clean up completed sessions
                 if done:
@@ -381,8 +399,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
             self.send_json({
                 "chunks": chunks,
                 "done": done,
-                "error": error,
-                "usage": usage
+                "error": error
             })
         elif self.path == "/health":
             self.send_json({"status": "ok"})

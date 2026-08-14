@@ -1,7 +1,7 @@
-import type { Outline, OutlineEditor, Row, Selection, Window } from 'bike/app'
+import type { Outline, OutlineEditor, Row, Selection } from 'bike/app'
 import type { ExtensionConfig } from './config'
 import type { InlineResolver } from './inline-resolver'
-import type { CacheUsage, Message, StreamOptions } from './providers/types'
+import type { Message, StreamOptions } from './providers/types'
 import type { ConversationSettings } from './settings-parser'
 import { HttpError } from './providers/anthropic'
 
@@ -14,7 +14,6 @@ export type ChatCommandContext = {
   editor: OutlineEditor
   selection: Selection
   originDocumentFileUrl: string | null
-  statusWindow?: Window
   inlineResolver?: InlineResolver
 }
 
@@ -38,23 +37,7 @@ export type ChatCommandDependencies = {
     markerText?: string
   ) => Promise<void>
   insertStaticResponse: (outline: Outline, afterRow: Row, text: string, markerText?: string) => void
-  resetStatus: (window?: Window) => void
-  updateCacheStatus: (
-    window: Window | undefined,
-    data: {
-      cacheReadTokens: number
-      cacheWriteTokens: number
-      ttlSeconds: number
-      startedAt: number
-    }
-  ) => void
   getResponseMarkerText: (settings: ConversationSettings, defaultModel?: string) => string
-  onSuccessfulStream?: (data: {
-    messages: Message[]
-    settings: ConversationSettings
-    usage?: CacheUsage | null
-    requestStartedAt: number
-  }) => void
 }
 
 export function getResponseMarkerText(
@@ -77,7 +60,7 @@ export async function runChatCommand(
   context: ChatCommandContext,
   deps: ChatCommandDependencies
 ): Promise<void> {
-  const { editor, selection, originDocumentFileUrl, statusWindow } = context
+  const { editor, selection, originDocumentFileUrl } = context
   let inlineResolver = context.inlineResolver
 
   let showErrorsInOutline = true
@@ -85,10 +68,6 @@ export async function runChatCommand(
     if (!showErrorsInOutline) return
     deps.insertStaticResponse(editor.outline, selection.row, `Error: ${message}`, '<error>')
   }
-
-  const requestStartedAt = Date.now()
-  deps.resetStatus(statusWindow)
-  let latestUsage: CacheUsage | null | undefined = null
 
   try {
     const config = deps.getConfig()
@@ -132,37 +111,11 @@ export async function runChatCommand(
       maxTokens: settings.maxTokens,
       temperature: settings.temperature,
       provider: settings.provider,
-      reasoningEffort: settings.reasoningEffort,
-      onStatus: (status) => {
-        const usage = status.usage ?? {}
-        latestUsage = usage
-        const cacheReadTokens = Number(usage.cache_read_input_tokens ?? 0)
-        const cacheWriteTokens = Number(usage.cache_creation_input_tokens ?? 0)
-        if (cacheReadTokens > 0 || cacheWriteTokens > 0) {
-          deps.updateCacheStatus(statusWindow, {
-            cacheReadTokens,
-            cacheWriteTokens,
-            ttlSeconds: 300,
-            startedAt: requestStartedAt
-          })
-        }
-      }
+      reasoningEffort: settings.reasoningEffort
     })
 
     const markerText = deps.getResponseMarkerText(settings, config.requestDefaults.model)
     await deps.streamResponseToOutline(editor.outline, selection.row, tokenGenerator, markerText)
-    if (deps.onSuccessfulStream) {
-      try {
-        deps.onSuccessfulStream({
-          messages,
-          settings,
-          usage: latestUsage,
-          requestStartedAt
-        })
-      } catch (error) {
-        console.warn('LLM Chat: Failed to process post-stream callback', error)
-      }
-    }
   } catch (error) {
     console.error('LLM Chat error:', error)
     if (error instanceof HttpError) {

@@ -5,6 +5,7 @@
     "port": 3033
   },
   "pollingIntervalMs": 200,
+  "anthropicPromptCaching": true,
   "requestDefaults": {
     "model": "claude-haiku-4-5",
     "maxTokens": 4096

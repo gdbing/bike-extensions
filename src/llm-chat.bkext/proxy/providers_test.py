@@ -170,39 +170,31 @@ class AnthropicProviderCachingTests(unittest.TestCase):
     def setUp(self) -> None:
         self.provider = AnthropicProvider()
 
-    def test_applies_default_recent_user_breakpoints(self) -> None:
-        conversation = [
-            {"role": "user", "content": "u1"},
-            {"role": "user", "content": "u2"},
-            {"role": "user", "content": "u3"},
-            {"role": "user", "content": "u4"},
-            {"role": "user", "content": "u5"},
-        ]
+    def test_enables_one_hour_automatic_caching(self) -> None:
+        body = self.provider._build_body(
+            [{"role": "user", "content": "Hello"}],
+            "claude-haiku-4-5",
+            100,
+            None,
+            True,
+        )
 
-        cached = self.provider._apply_prompt_caching(conversation)
+        self.assertEqual(
+            body["cache_control"],
+            {"type": "ephemeral", "ttl": "1h"},
+        )
+        self.assertEqual(body["messages"], [{"role": "user", "content": "Hello"}])
 
-        self.assertIsInstance(cached[0]["content"], str)
-        self.assertIsInstance(cached[1]["content"], list)
-        self.assertIsInstance(cached[2]["content"], list)
-        self.assertIsInstance(cached[3]["content"], list)
-        self.assertIsInstance(cached[4]["content"], list)
+    def test_omits_cache_control_when_caching_is_disabled(self) -> None:
+        body = self.provider._build_body(
+            [{"role": "user", "content": "Hello"}],
+            "claude-haiku-4-5",
+            100,
+            None,
+            False,
+        )
 
-    def test_ignores_assistant_turns_when_selecting_breakpoints(self) -> None:
-        conversation = [
-            {"role": "user", "content": "u1"},
-            {"role": "assistant", "content": "a1"},
-            {"role": "user", "content": "u2"},
-            {"role": "user", "content": "u3"},
-            {"role": "user", "content": "u4"},
-        ]
-
-        cached = self.provider._apply_prompt_caching(conversation)
-
-        self.assertIsInstance(cached[0]["content"], list)
-        self.assertIsInstance(cached[1]["content"], str)
-        self.assertIsInstance(cached[2]["content"], list)
-        self.assertIsInstance(cached[3]["content"], list)
-        self.assertIsInstance(cached[4]["content"], list)
+        self.assertNotIn("cache_control", body)
 
 
 class OpenRouterProviderTests(unittest.TestCase):

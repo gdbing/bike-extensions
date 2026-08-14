@@ -1,32 +1,22 @@
 import { AppExtensionContext, CommandContext, OutlineEditor, Row, URL, Selection, Affinity } from 'bike/app'
-import { ExtensionConfig, getConfig, ProviderName } from './config'
+import { getConfig } from './config'
 import type { InlineResolver } from './inline-resolver'
 import { parseMessages } from './message-parser'
 import { parseConversationSettings } from './settings-parser'
 import { streamCompletion } from './providers/anthropic'
-import type { CacheUsage } from './providers/types'
 import { insertStaticResponse, streamResponseToOutline } from './response-inserter'
 import {
-  MARKER_ATTRIBUTE,
   updateMarkerAttributesForChange,
   updateMarkerAttributes
 } from './marker-attributes'
-import { registerStatusInspector, resetStatus, updateCacheStatus } from './status-inspector'
 import { applyDefaultSystemMessage } from './system-message'
 import { runChatCommand, getResponseMarkerText } from './chat-command'
 import { openInlineDocumentsIfNeeded } from './inline-opener'
-import { stableRowIdentity } from './row-identity'
-import { buildCacheWarmCandidates, WarmRequestOptions } from './cache-warm-candidates'
-import {
-  CacheWarmRuntime
-} from './cache-warm-runtime'
 import { registerSettings } from './settings-controller'
 
 // Unique instance ID for debugging
 const INSTANCE_ID = Math.random().toString(36).slice(2, 8)
 let canOpenURL = false
-let cacheWarmRuntime: CacheWarmRuntime | null = null
-let outlineContentRevision = 0
 
 async function sendMessageCommandAsync(context: CommandContext): Promise<void> {
   const editor = context.editor
@@ -39,14 +29,10 @@ async function sendMessageCommandAsync(context: CommandContext): Promise<void> {
 
   const originDocumentFileUrl =
     getEditorDocumentFileUrl(editor) ?? bike.frontmostDocument?.fileURL?.absoluteString ?? null
-  const stopMarkerRow = getStopMarkerRow(selection.row)
-  const conversationKey = getConversationKey(editor, stopMarkerRow, originDocumentFileUrl)
-
   await runChatCommand({
     editor,
     selection,
     originDocumentFileUrl,
-    statusWindow: bike.frontmostWindow,
     inlineResolver: createInlineResolver()
   }, {
     getConfig,
@@ -69,29 +55,7 @@ async function sendMessageCommandAsync(context: CommandContext): Promise<void> {
     streamCompletion,
     streamResponseToOutline,
     insertStaticResponse,
-    resetStatus,
-    updateCacheStatus,
-    getResponseMarkerText,
-    onSuccessfulStream: ({ messages, settings, usage, requestStartedAt }) => {
-      if (!cacheWarmRuntime) return
-      const config = getConfig()
-      const candidates = buildCacheWarmCandidates(
-        messages,
-        resolveWarmRequestOptions(settings, config)
-      )
-      cacheWarmRuntime.observe(
-        {
-          conversationKey,
-          contentRevision: outlineContentRevision
-        },
-        {
-          observedAt: requestStartedAt,
-          cacheReadInputTokens: Number(usage?.cache_read_input_tokens ?? 0),
-          cacheWriteInputTokens: Number(usage?.cache_creation_input_tokens ?? 0),
-          candidates
-        }
-      )
-    }
+    getResponseMarkerText
   })
   return
 }
@@ -213,26 +177,6 @@ export async function activate(context: AppExtensionContext) {
   console.log(`LLM Chat: Activated (instance ${INSTANCE_ID})`)
   canOpenURL = context.permissions.contains('openURL')
   registerSettings(context)
-  cacheWarmRuntime = new CacheWarmRuntime({
-    getContentRevision: () => outlineContentRevision,
-    executeWarmRequest: async (request) => {
-      let latestUsage: CacheUsage | null | undefined = null
-      const tokenGenerator = streamCompletion(request.messages, {
-        model: request.model,
-        maxTokens: request.maxTokens,
-        temperature: request.temperature,
-        provider: request.provider,
-        reasoningEffort: request.reasoningEffort,
-        onStatus: (status) => {
-          latestUsage = status.usage ?? latestUsage
-        }
-      })
-      for await (const _chunk of tokenGenerator) {
-        // Warm requests intentionally discard output.
-      }
-      return latestUsage
-    }
-  })
 
   let outlineObserver: { dispose: () => void } | undefined
 
@@ -245,9 +189,6 @@ export async function activate(context: AppExtensionContext) {
     const outline = editor.outline
     updateMarkerAttributes(outline.root)
     outlineObserver = outline.observeChanges((change) => {
-      if (changeAffectsConversationContent(change)) {
-        outlineContentRevision += 1
-      }
       updateMarkerAttributesForChange(outline, change)
     })
   }
@@ -261,17 +202,6 @@ export async function activate(context: AppExtensionContext) {
       outlineObserver?.dispose()
     }
   }
-  context['llm-chat-cache-warm-runtime'] = {
-    dispose: () => {
-      cacheWarmRuntime?.dispose()
-      cacheWarmRuntime = null
-    }
-  }
-
-  bike.observeWindows(async (window) => {
-    await registerStatusInspector(window)
-  })
-
   // Register command
   bike.commands.addCommands({
     commands: {
@@ -298,25 +228,6 @@ export async function activate(context: AppExtensionContext) {
     },
     priority: 100
   })
-}
-
-function changeAffectsConversationContent(
-  change: Parameters<typeof updateMarkerAttributesForChange>[1]
-): boolean {
-  switch (change.type) {
-    case 'rowChanged':
-      return !(
-        change.change.type === 'setAttribute' &&
-        change.change.name === MARKER_ATTRIBUTE
-      ) && change.change.type !== 'setPersistentId'
-    case 'siblingsInserted':
-    case 'siblingsRemoved':
-    case 'siblingsMoved':
-    case 'reload':
-      return true
-    default:
-      return false
-  }
 }
 
 function getEditorDocumentFileUrl(editor: OutlineEditor): string | null {
@@ -393,39 +304,5 @@ function createInlineResolver(): InlineResolver {
   return {
     resolveByURL: (url: string) => byUrl.get(url) ?? null,
     resolveByDisplayName: (name: string) => byDisplayName.get(name) ?? null
-  }
-}
-
-function getStopMarkerRow(row: Row): Row {
-  let stopMarker = row
-  while (stopMarker.level > 1 && stopMarker.parent) {
-    stopMarker = stopMarker.parent
-  }
-  return stopMarker
-}
-
-function getConversationKey(
-  editor: OutlineEditor,
-  stopMarkerRow: Row,
-  originDocumentFileUrl: string | null
-): string {
-  const documentKey = originDocumentFileUrl ?? `outline:${stableRowIdentity(editor.outline.root)}`
-  return `${documentKey}::${stableRowIdentity(stopMarkerRow)}`
-}
-
-function resolveWarmRequestOptions(
-  settings: {
-    model?: string
-    provider?: ProviderName
-    temperature?: number
-    reasoningEffort?: 'none' | 'low' | 'medium' | 'high'
-  },
-  config: ExtensionConfig
-): WarmRequestOptions {
-  return {
-    model: settings.model ?? config.requestDefaults.model,
-    provider: settings.provider,
-    temperature: settings.temperature,
-    reasoningEffort: settings.reasoningEffort
   }
 }

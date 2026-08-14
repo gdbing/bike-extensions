@@ -36,7 +36,6 @@ function makeContext(): ChatCommandContext {
     editor: { outline: { root } } as any,
     selection: { row: byKey['cursor'] } as any,
     originDocumentFileUrl: 'file:///main.bike',
-    statusWindow: undefined,
     inlineResolver: undefined
   }
 }
@@ -54,8 +53,6 @@ function makeDeps(overrides: Partial<ChatCommandDependencies> = {}): ChatCommand
     },
     streamResponseToOutline: async () => {},
     insertStaticResponse: () => {},
-    resetStatus: () => {},
-    updateCacheStatus: () => {},
     getResponseMarkerText,
     ...overrides
   }
@@ -126,11 +123,10 @@ test('reports when no user message exists', async () => {
   assert.equal(inserted, 'Error: No <user> message found.')
 })
 
-test('streams responses with resolved marker text and default 5-minute cache status', async () => {
+test('streams responses with resolved marker text and request options', async () => {
   const context = makeContext()
   let markerText: string | undefined
   let seenOptions: StreamOptions | undefined
-  const cacheUpdates: Array<Record<string, unknown>> = []
 
   const deps = makeDeps({
     parseMessages: () => [{ role: 'user', content: 'Hi\n' }],
@@ -146,11 +142,6 @@ test('streams responses with resolved marker text and default 5-minute cache sta
     streamCompletion: (_messages, options = {}) => {
       seenOptions = options
       return (async function* () {
-        if (options.onStatus) {
-          options.onStatus({
-            usage: { cache_read_input_tokens: 5, cache_creation_input_tokens: 0 }
-          })
-        }
         yield 'Done'
       })()
     },
@@ -159,19 +150,10 @@ test('streams responses with resolved marker text and default 5-minute cache sta
       for await (const _chunk of tokens) {
         break
       }
-    },
-    updateCacheStatus: (_window, data) => {
-      cacheUpdates.push(data as Record<string, unknown>)
     }
   })
 
-  const realNow = Date.now
-  Date.now = () => 1000
-  try {
-    await runChatCommand(context, deps)
-  } finally {
-    Date.now = realNow
-  }
+  await runChatCommand(context, deps)
 
   assert.equal(markerText, '<sonnet>')
   assert.equal(seenOptions?.model, 'claude-sonnet-4-5')
@@ -179,72 +161,6 @@ test('streams responses with resolved marker text and default 5-minute cache sta
   assert.equal(seenOptions?.temperature, 0.7)
   assert.equal(seenOptions?.provider, 'anthropic')
   assert.equal(seenOptions?.reasoningEffort, 'low')
-  assert.deepEqual(cacheUpdates, [
-    {
-      cacheReadTokens: 5,
-      cacheWriteTokens: 0,
-      ttlSeconds: 300,
-      startedAt: 1000
-    }
-  ])
-})
-
-test('invokes onSuccessfulStream with messages, settings, and usage', async () => {
-  const context = makeContext()
-  type SeenPayload = {
-    messages: Array<{ role: string; content: string }>
-    settings: Record<string, unknown>
-    usage?: Record<string, unknown> | null
-    requestStartedAt: number
-  }
-  let seen: SeenPayload | null = null
-
-  const deps = makeDeps({
-    parseMessages: () => [{ role: 'user', content: 'Hi\n' }],
-    parseConversationSettings: () => ({
-      errors: [],
-      model: 'claude-haiku-4-5',
-      provider: 'anthropic'
-    }),
-    streamCompletion: (_messages, options = {}) => {
-      return (async function* () {
-        options.onStatus?.({
-          usage: { cache_read_input_tokens: 12, cache_creation_input_tokens: 4 }
-        })
-        yield 'Done'
-      })()
-    },
-    streamResponseToOutline: async (_outline, _row, tokens) => {
-      for await (const _chunk of tokens) {
-        break
-      }
-    },
-    onSuccessfulStream: (data) => {
-      seen = {
-        messages: data.messages as Array<{ role: string; content: string }>,
-        settings: data.settings as unknown as Record<string, unknown>,
-        usage: data.usage as Record<string, unknown> | null | undefined,
-        requestStartedAt: data.requestStartedAt
-      }
-    }
-  })
-
-  const realNow = Date.now
-  Date.now = () => 12_345
-  try {
-    await runChatCommand(context, deps)
-  } finally {
-    Date.now = realNow
-  }
-
-  assert.ok(seen)
-  const observed = seen as SeenPayload
-  assert.deepEqual(observed.messages, [{ role: 'user', content: 'Hi\n' }])
-  assert.equal(observed.settings.model, 'claude-haiku-4-5')
-  assert.equal(observed.settings.provider, 'anthropic')
-  assert.equal(observed.usage?.cache_read_input_tokens, 12)
-  assert.equal(observed.usage?.cache_creation_input_tokens, 4)
-  assert.equal(observed.requestStartedAt, 12_345)
 })
 
 test('runs core outline chat loop with real parser settings and response insertion', async () => {

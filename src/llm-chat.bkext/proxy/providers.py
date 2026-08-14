@@ -200,6 +200,7 @@ class Provider:
         max_tokens: int,
         temperature: Optional[float],
         reasoning_effort: Optional[str],
+        anthropic_prompt_caching: bool,
         sessions,
         sessions_lock,
     ) -> None:
@@ -209,33 +210,6 @@ class Provider:
 class AnthropicProvider(Provider):
     name = "anthropic"
 
-    def _apply_prompt_caching(self, conversation: List[Message], max_cached_users: int = 4) -> List[Message]:
-        recent_user_indices: List[int] = []
-        for index, message in enumerate(conversation):
-            if message.get("role") == "user" and (message.get("content") or "").strip():
-                recent_user_indices.append(index)
-        cached_user_indices = set(recent_user_indices[-max_cached_users:])
-
-        updated: List[Message] = []
-        for index, message in enumerate(conversation):
-            role = message.get("role")
-            content = (message.get("content") or "").strip()
-            if content and index in cached_user_indices:
-                control = {"type": "ephemeral"}
-                updated.append({
-                    "role": role,
-                    "content": [{
-                        "type": "text",
-                        "text": content,
-                        "cache_control": control
-                    }]
-                })
-                continue
-
-            updated.append(message)
-
-        return updated
-
     def prepare_messages(self, messages: List[Message]) -> Dict[str, Union[str, List[Message]]]:
         # Keep only last system prompt
         system_messages = [m for m in messages if m.get("role") == "system"]
@@ -244,9 +218,36 @@ class AnthropicProvider(Provider):
         # Non-system conversation with Anthropic-specific assistant merging
         conversation = [m for m in messages if m.get("role") != "system"]
         merged_conversation = merge_assistant_runs(conversation)
-        cached_conversation = self._apply_prompt_caching(merged_conversation)
+        return {"system": system_prompt, "conversation": merged_conversation}
 
-        return {"system": system_prompt, "conversation": cached_conversation}
+    def _build_body(
+        self,
+        messages: List[Message],
+        model: str,
+        max_tokens: int,
+        temperature: Optional[float],
+        prompt_caching: bool,
+    ) -> Dict[str, object]:
+        prepared = self.prepare_messages(messages)
+        system_prompt = prepared["system"]
+        conversation = prepared["conversation"]
+
+        body: Dict[str, object] = {
+            "model": model,
+            "messages": [
+                {"role": message["role"], "content": message["content"]}
+                for message in conversation
+            ],
+            "stream": True,
+            "max_tokens": max_tokens,
+        }
+        if system_prompt:
+            body["system"] = system_prompt
+        if temperature is not None:
+            body["temperature"] = temperature
+        if prompt_caching:
+            body["cache_control"] = {"type": "ephemeral", "ttl": "1h"}
+        return body
 
     def stream(
         self,
@@ -257,23 +258,17 @@ class AnthropicProvider(Provider):
         max_tokens: int,
         temperature: Optional[float],
         reasoning_effort: Optional[str],
+        anthropic_prompt_caching: bool,
         sessions,
         sessions_lock,
     ) -> None:
-        prepared = self.prepare_messages(messages)
-        system_prompt = prepared["system"]
-        conversation = prepared["conversation"]
-
-        body = {
-            "model": model,
-            "messages": [{"role": m["role"], "content": m["content"]} for m in conversation],
-            "stream": True,
-            "max_tokens": max_tokens
-        }
-        if system_prompt:
-            body["system"] = system_prompt
-        if temperature is not None:
-            body["temperature"] = temperature
+        body = self._build_body(
+            messages,
+            model,
+            max_tokens,
+            temperature,
+            anthropic_prompt_caching,
+        )
         # Anthropic does not support reasoning effort; ignore if provided
 
         req = Request(
@@ -316,36 +311,6 @@ class AnthropicProvider(Provider):
                                                 session["chunks"].append(text)
 
                                             touch_session(sessions, session_id, sessions_lock, add_chunk)
-                                if parsed.get("type") == "message_start":
-                                    usage = (parsed.get("message") or {}).get("usage")
-                                    if isinstance(usage, dict):
-                                        set_session_value(
-                                            sessions,
-                                            session_id,
-                                            sessions_lock,
-                                            "usage",
-                                            usage
-                                        )
-                                if parsed.get("type") == "message_delta":
-                                    usage = parsed.get("usage")
-                                    if isinstance(usage, dict):
-                                        set_session_value(
-                                            sessions,
-                                            session_id,
-                                            sessions_lock,
-                                            "usage",
-                                            usage
-                                        )
-                                if parsed.get("type") == "message_stop":
-                                    usage = parsed.get("usage")
-                                    if isinstance(usage, dict):
-                                        set_session_value(
-                                            sessions,
-                                            session_id,
-                                            sessions_lock,
-                                            "usage",
-                                            usage
-                                        )
                             except json.JSONDecodeError:
                                 pass
 
@@ -422,6 +387,7 @@ class OpenAIProvider(Provider):
         max_tokens: int,
         temperature: Optional[float],
         reasoning_effort: Optional[str],
+        _anthropic_prompt_caching: bool,
         sessions,
         sessions_lock,
     ) -> None:

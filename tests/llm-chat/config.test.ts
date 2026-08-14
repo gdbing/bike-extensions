@@ -144,3 +144,18 @@ test('getBundledConfig decodes escaped default system message line breaks', () =
     restoreModule(configModulePath, originalConfigModule)
   }
 })
+
+test('getBundledConfig enables Anthropic prompt caching explicitly', () => {
+  const configModulePath = getConfigModulePath()
+  const originalConfigModule = require.cache[configModulePath]
+
+  try {
+    delete require.cache[configModulePath]
+    const { getBundledConfig } =
+      require(configModulePath) as typeof import('../../src/llm-chat.bkext/app/config')
+
+    assert.equal(getBundledConfig().anthropicPromptCaching, true)
+  } finally {
+    restoreModule(configModulePath, originalConfigModule)
+  }
+})

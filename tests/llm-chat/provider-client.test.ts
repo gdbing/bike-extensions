@@ -26,8 +26,7 @@ test('streamCompletion posts the resolved provider request to the proxy', async 
       return new Response(JSON.stringify({
         chunks: ['Done'],
         done: true,
-        error: null,
-        usage: { input_tokens: 12, output_tokens: 3 }
+        error: null
       }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' }
@@ -37,7 +36,6 @@ test('streamCompletion posts the resolved provider request to the proxy', async 
     throw new Error(`Unexpected fetch URL: ${url}`)
   }) as typeof fetch
 
-  const statuses: Array<Record<string, unknown>> = []
   try {
     const chunks: string[] = []
     for await (const chunk of streamCompletion(
@@ -51,8 +49,7 @@ test('streamCompletion posts the resolved provider request to the proxy', async 
         temperature: 0.4,
         provider: 'anthropic',
         apiKey: 'sk-ant-bike',
-        reasoningEffort: 'low',
-        onStatus: status => statuses.push(status.usage ?? {})
+        reasoningEffort: 'low'
       }
     )) {
       chunks.push(chunk)
@@ -76,10 +73,10 @@ test('streamCompletion posts the resolved provider request to the proxy', async 
     maxTokens: 512,
     temperature: 0.4,
     provider: 'anthropic',
+    anthropicPromptCaching: true,
     apiKey: 'sk-ant-bike',
     reasoningEffort: 'low'
   })
-  assert.deepEqual(statuses, [{ input_tokens: 12, output_tokens: 3 }])
 })
 
 test('streamCompletion infers provider from the resolved default model', async () => {
@@ -144,6 +141,7 @@ test('streamCompletion infers provider from the resolved default model', async (
     messages: [{ role: 'user', content: 'Hello' }],
     model: configuredModel.name,
     maxTokens: 4096,
-    provider: configuredModel.provider
+    provider: configuredModel.provider,
+    anthropicPromptCaching: true
   })
 })
