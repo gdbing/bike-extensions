@@ -21,10 +21,10 @@ const DEFAULT_CONFIG = {
     maxTokens: 4096
   },
   models: [{ name: 'claude-haiku-4-5', provider: 'anthropic' }],
-  ui: { showErrorsInOutline: true }
+  ui: {}
 }
 
-function makeContext(): ChatCommandContext {
+function makeContext(statusMessages: string[] = []): ChatCommandContext {
   const { root, byKey } = buildOutline([
     {
       text: '<user>',
@@ -33,7 +33,13 @@ function makeContext(): ChatCommandContext {
   ])
 
   return {
-    editor: { outline: { root } } as any,
+    editor: {
+      outline: { root },
+      showStatusMessage: (message: string) => {
+        statusMessages.push(message)
+        return { dispose: () => {} }
+      }
+    } as any,
     selection: { row: byKey['cursor'] } as any,
     originDocumentFileUrl: 'file:///main.bike',
     inlineResolver: undefined
@@ -43,7 +49,6 @@ function makeContext(): ChatCommandContext {
 function makeDeps(overrides: Partial<ChatCommandDependencies> = {}): ChatCommandDependencies {
   return {
     getConfig: () => DEFAULT_CONFIG as any,
-    updateMarkerAttributes: () => {},
     openInlineDocumentsIfNeeded: async () => {},
     parseMessages: () => [],
     parseConversationSettings: () => ({ errors: [] }),
@@ -52,25 +57,19 @@ function makeDeps(overrides: Partial<ChatCommandDependencies> = {}): ChatCommand
       yield ''
     },
     streamResponseToOutline: async () => {},
-    insertStaticResponse: () => {},
     getResponseMarkerText,
     ...overrides
   }
 }
 
-test('reports settings errors inline and skips streaming', async () => {
-  const context = makeContext()
-  let insertedText: string | null = null
-  let insertedMarker: string | undefined
+test('reports settings errors in the status bar and skips streaming', async () => {
+  const statusMessages: string[] = []
+  const context = makeContext(statusMessages)
   let streamCalled = false
 
   const deps = makeDeps({
     parseMessages: () => [{ role: 'user', content: 'Hi\n' }],
     parseConversationSettings: () => ({ errors: ['Bad config'] }),
-    insertStaticResponse: (_outline, _row, text, markerText) => {
-      insertedText = text
-      insertedMarker = markerText
-    },
     streamCompletion: () => {
       streamCalled = true
       return (async function* () {
@@ -84,43 +83,54 @@ test('reports settings errors inline and skips streaming', async () => {
 
   await runChatCommand(context, deps)
 
-  assert.equal(insertedText, 'Error: Bad config')
-  assert.equal(insertedMarker, '<error>')
+  assert.deepEqual(statusMessages, ['LLM Chat: Bad config'])
   assert.equal(streamCalled, false)
 })
 
 test('reports when no messages are found', async () => {
-  const context = makeContext()
-  let inserted: string | null = null
+  const statusMessages: string[] = []
+  const context = makeContext(statusMessages)
 
   const deps = makeDeps({
     parseMessages: () => [],
-    parseConversationSettings: () => ({ errors: [] }),
-    insertStaticResponse: (_outline, _row, text) => {
-      inserted = text
-    }
+    parseConversationSettings: () => ({ errors: [] })
   })
 
   await runChatCommand(context, deps)
 
-  assert.equal(inserted, 'Error: No messages found. Add <user> or <system> markers.')
+  assert.deepEqual(statusMessages, [
+    'LLM Chat: No messages found. Add <user> or <system> markers.'
+  ])
 })
 
 test('reports when no user message exists', async () => {
-  const context = makeContext()
-  let inserted: string | null = null
+  const statusMessages: string[] = []
+  const context = makeContext(statusMessages)
 
   const deps = makeDeps({
     parseMessages: () => [{ role: 'assistant', content: 'Hi\n' }],
+    parseConversationSettings: () => ({ errors: [] })
+  })
+
+  await runChatCommand(context, deps)
+
+  assert.deepEqual(statusMessages, ['LLM Chat: No <user> message found.'])
+})
+
+test('reports streaming failures in the status bar', async () => {
+  const statusMessages: string[] = []
+  const context = makeContext(statusMessages)
+  const deps = makeDeps({
+    parseMessages: () => [{ role: 'user', content: 'Hi\n' }],
     parseConversationSettings: () => ({ errors: [] }),
-    insertStaticResponse: (_outline, _row, text) => {
-      inserted = text
+    streamResponseToOutline: async () => {
+      throw new Error('Provider unavailable')
     }
   })
 
   await runChatCommand(context, deps)
 
-  assert.equal(inserted, 'Error: No <user> message found.')
+  assert.deepEqual(statusMessages, ['LLM Chat: Provider unavailable'])
 })
 
 test('streams responses with resolved marker text and request options', async () => {

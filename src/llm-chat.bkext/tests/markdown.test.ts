@@ -1,18 +1,20 @@
 import { AttributedString } from 'bike/app'
-import { insertStaticResponse } from '../app/response-inserter'
+import { streamResponseToOutline } from '../app/response-inserter'
 
 describe('LLM Chat Markdown', () => {
-  it('uses Bike Markdown for inserted response text', () => {
+  it('uses Bike Markdown for inserted response text', async () => {
     const outline = bike.testOutline()
     const user = outline.insertRows([{ text: '<user>' }], outline.root)[0]
 
-    insertStaticResponse(
+    await streamResponseToOutline(
       outline,
       user,
-      '- **Bold** and *italic* with `code`, ~~strike~~, [link](https://example.com), and 🐺\n' +
-      '<result>value</result>\n' +
-      '## Heading\n' +
-      '---'
+      (async function* () {
+        yield '- **Bold** and *italic* with `code`, ~~strike~~, [link](https://example.com), and 🐺\n' +
+          '<result>value</result>\n' +
+          '## Heading\n' +
+          '---'
+      })()
     )
 
     const [row, xml, heading, rule] = outline.root.children[1].children

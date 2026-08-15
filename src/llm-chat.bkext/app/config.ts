@@ -32,12 +32,10 @@ export interface ExtensionConfig {
   defaultSystemMessage?: string
   models: ModelDefinition[]
   ui: {
-    showErrorsInOutline: boolean
     markerColors?: {
       user?: string
       system?: string
       assistant?: string
-      error?: string
       default?: string
     }
   }
@@ -141,8 +139,6 @@ function assertConfig(value: PartialConfig): asserts value is ExtensionConfig {
 
   if (!value.ui || typeof value.ui !== 'object') {
     errors.push('Missing ui configuration')
-  } else if (typeof value.ui.showErrorsInOutline !== 'boolean') {
-    errors.push('ui.showErrorsInOutline must be a boolean')
   }
 
   if (errors.length > 0) {

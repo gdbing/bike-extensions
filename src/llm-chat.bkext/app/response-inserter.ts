@@ -1,10 +1,5 @@
 import type { Outline, Row, RowTemplate } from 'bike/app'
-import {
-  isMarkdownCodeFence,
-  parseMarkdownLine,
-  parseMarkdownToRows,
-  ParsedMarkdownRow
-} from './markdown'
+import { isMarkdownCodeFence, parseMarkdownLine } from './markdown'
 
 const STREAM_SPINNER = {
   interval: 100,
@@ -22,16 +17,6 @@ function createMarkerRow(outline: Outline, afterRow: Row, markerText: string): R
     outline.root,
     rootLevelRow.nextSibling
   )[0]
-}
-
-export function insertStaticResponse(
-  outline: Outline,
-  afterRow: Row,
-  text: string,
-  markerText = '<assistant>'
-): void {
-  const targetRow = createMarkerRow(outline, afterRow, markerText)
-  replaceRowsWithMarkdown(outline, targetRow, text)
 }
 
 export async function streamResponseToOutline(
@@ -224,31 +209,6 @@ function insertFinalizedRow(
   outline.removeRows([placeholder])
   stack.length = clampedIndent
   stack[clampedIndent] = created
-}
-
-function replaceRowsWithMarkdown(outline: Outline, parent: Row, markdown: string): void {
-  const parsed = parseMarkdownToRows(markdown)
-  if (parent.children.length) {
-    outline.removeRows([...parent.children])
-  }
-  insertParsedRows(outline, parent, parsed)
-}
-
-function insertParsedRows(outline: Outline, parent: Row, rows: ParsedMarkdownRow[]): void {
-  const templates: RowTemplate[] = rows.map(row => ({
-    text: row.text,
-    type: row.type,
-    attributes: row.attributes,
-    format: rowTextFormat(row)
-  }))
-  const inserted = outline.insertRows(templates, parent)
-
-  for (let index = 0; index < inserted.length; index += 1) {
-    const source = rows[index]
-    if (source.children.length) {
-      insertParsedRows(outline, inserted[index], source.children)
-    }
-  }
 }
 
 function rowTextFormat(row: Pick<RowTemplate, 'text' | 'type'>): 'plain' | 'markdown' {

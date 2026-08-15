@@ -19,7 +19,7 @@ def valid_config() -> dict:
         "pollingIntervalMs": 200,
         "requestDefaults": {"model": "test-model", "maxTokens": 4096},
         "models": [{"name": "test-model", "provider": "anthropic"}],
-        "ui": {"showErrorsInOutline": True},
+        "ui": {},
     }
 
 

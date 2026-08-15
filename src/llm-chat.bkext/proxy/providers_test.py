@@ -107,7 +107,7 @@ class ConfigLoadingTests(unittest.TestCase):
                 {"name": "duplicate", "provider": "anthropic"},
                 {"name": "duplicate", "provider": "unsupported"},
             ],
-            "ui": {"showErrorsInOutline": True},
+            "ui": {},
         }
 
         with self.assertRaisesRegex(RuntimeError, "name must be unique") as error:

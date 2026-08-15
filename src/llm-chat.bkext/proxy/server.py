@@ -164,12 +164,6 @@ def validate_config(config: dict) -> None:
         if _is_non_empty_string(default_model) and default_model not in model_names:
             errors.append("requestDefaults.model must appear in models")
 
-    ui = config.get("ui")
-    if not isinstance(ui, dict):
-        errors.append("Missing ui configuration")
-    elif not isinstance(ui.get("showErrorsInOutline"), bool):
-        errors.append("ui.showErrorsInOutline must be a boolean")
-
     if errors:
         message = "\n- ".join(errors)
         raise RuntimeError(f"[Config] Invalid config.json:\n- {message}")

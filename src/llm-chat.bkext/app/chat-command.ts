@@ -3,7 +3,8 @@ import type { ExtensionConfig } from './config'
 import type { InlineResolver } from './inline-resolver'
 import type { Message, StreamOptions } from './providers/types'
 import type { ConversationSettings } from './settings-parser'
-import { HttpError } from './providers/anthropic'
+
+const ERROR_STATUS_TIMEOUT_MS = 8_000
 
 type ParseMessagesOptions = {
   inlineResolver?: InlineResolver
@@ -19,7 +20,6 @@ export type ChatCommandContext = {
 
 export type ChatCommandDependencies = {
   getConfig: () => ExtensionConfig
-  updateMarkerAttributes: (root: Row) => void
   openInlineDocumentsIfNeeded: (
     editor: OutlineEditor,
     stopRow: Row,
@@ -36,7 +36,6 @@ export type ChatCommandDependencies = {
     tokenGenerator: AsyncGenerator<string, void, unknown>,
     markerText?: string
   ) => Promise<void>
-  insertStaticResponse: (outline: Outline, afterRow: Row, text: string, markerText?: string) => void
   getResponseMarkerText: (settings: ConversationSettings, defaultModel?: string) => string
 }
 
@@ -63,15 +62,13 @@ export async function runChatCommand(
   const { editor, selection, originDocumentFileUrl } = context
   let inlineResolver = context.inlineResolver
 
-  let showErrorsInOutline = true
-  const showInlineError = (message: string) => {
-    if (!showErrorsInOutline) return
-    deps.insertStaticResponse(editor.outline, selection.row, `Error: ${message}`, '<error>')
+  const reportError = (message: string) => {
+    const singleLineMessage = message.replace(/\s+/g, ' ').trim()
+    editor.showStatusMessage(`LLM Chat: ${singleLineMessage}`, ERROR_STATUS_TIMEOUT_MS)
   }
 
   try {
     const config = deps.getConfig()
-    showErrorsInOutline = config.ui.showErrorsInOutline
 
     await deps.openInlineDocumentsIfNeeded(editor, selection.row, originDocumentFileUrl)
     if (deps.getInlineResolver) {
@@ -86,14 +83,15 @@ export async function runChatCommand(
 
     if (settings.errors.length > 0) {
       const message = settings.errors.join('\n')
-      console.log(`LLM Chat: ${message}`)
-      showInlineError(message)
+      console.warn(`LLM Chat: ${message}`)
+      reportError(message)
       return
     }
 
     if (messages.length === 0) {
-      console.log('LLM Chat: No messages found. Add <user> or <system> markers.')
-      showInlineError('No messages found. Add <user> or <system> markers.')
+      const message = 'No messages found. Add <user> or <system> markers.'
+      console.warn(`LLM Chat: ${message}`)
+      reportError(message)
       return
     }
 
@@ -101,8 +99,9 @@ export async function runChatCommand(
 
     const hasUserMessage = messages.some(m => m.role === 'user')
     if (!hasUserMessage) {
-      console.log('LLM Chat: No <user> message found.')
-      showInlineError('No <user> message found.')
+      const message = 'No <user> message found.'
+      console.warn(`LLM Chat: ${message}`)
+      reportError(message)
       return
     }
 
@@ -118,10 +117,6 @@ export async function runChatCommand(
     await deps.streamResponseToOutline(editor.outline, selection.row, tokenGenerator, markerText)
   } catch (error) {
     console.error('LLM Chat error:', error)
-    if (error instanceof HttpError) {
-      showInlineError(error.message)
-    } else if (error instanceof Error) {
-      showInlineError(error.message)
-    }
+    reportError(error instanceof Error ? error.message : String(error))
   }
 }

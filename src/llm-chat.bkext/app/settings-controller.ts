@@ -32,6 +32,7 @@ interface SettingsProtocol extends DOMProtocol {
 }
 
 const SETTINGS_SCRIPT = 'Settings.js'
+const ERROR_STATUS_TIMEOUT_MS = 8_000
 
 export function registerSettings(context: AppExtensionContext): void {
   let config: ReturnType<typeof getBundledConfig>
@@ -40,6 +41,7 @@ export function registerSettings(context: AppExtensionContext): void {
     registerConfigDefaults(bike.defaults, config)
   } catch (error) {
     console.error('LLM Chat: Failed to prepare settings UI', error)
+    showSettingsErrorStatus()
     return
   }
 
@@ -58,7 +60,10 @@ export function registerSettings(context: AppExtensionContext): void {
           postSnapshot()
           return
         case 'llm-settings:api-key:update':
-          writeProviderApiKey(message.provider, message.value)
+          if (!writeProviderApiKey(message.provider, message.value)) {
+            console.error(`LLM Chat: Failed to update ${message.provider} API key`)
+            showSettingsErrorStatus('Could not update API key')
+          }
           postSnapshot()
           return
       }
@@ -76,7 +81,15 @@ export function registerSettings(context: AppExtensionContext): void {
     }
   }).catch((error) => {
     console.error('LLM Chat: Failed to register settings UI', error)
+    showSettingsErrorStatus()
   })
+}
+
+function showSettingsErrorStatus(message = 'Settings unavailable'): void {
+  bike.frontmostOutlineEditor?.showStatusMessage(
+    `LLM Chat: ${message}. See Bike Logs for details.`,
+    ERROR_STATUS_TIMEOUT_MS
+  )
 }
 
 function postSettingsSnapshot(handle: DOMScriptHandle<SettingsProtocol>): void {

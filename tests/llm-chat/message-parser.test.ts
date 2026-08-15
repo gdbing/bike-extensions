@@ -390,7 +390,7 @@ test('ignores heading marker descendants under ordinary body rows', () => {
   ])
 })
 
-test('ignores non-message markers under heading containers for message parsing', () => {
+test('ignores settings markers under heading containers for message parsing', () => {
   const { root, byKey } = buildOutline([
     {
       text: 'Conversation group',
@@ -406,11 +406,6 @@ test('ignores non-message markers under heading containers for message parsing',
           text: '<config>',
           key: 'config-marker',
           children: [{ text: 'maxTokens: 100', key: 'config-line' }]
-        },
-        {
-          text: '<error>',
-          key: 'error-marker',
-          children: [{ text: 'Hidden error', key: 'error-line' }]
         },
         {
           text: '<user>',

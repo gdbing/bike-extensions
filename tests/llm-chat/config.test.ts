@@ -57,9 +57,7 @@ test('getConfig rejects server hosts not allowed by manifest', () => {
       models: [
         { name: 'claude-haiku-4-5', provider: 'anthropic' }
       ],
-      ui: {
-        showErrorsInOutline: true
-      }
+      ui: {}
     }
 
     stubModule(configPath, updatedConfig)
@@ -103,9 +101,7 @@ test('getBundledConfig validates model catalog semantics', () => {
         { name: 'duplicate', provider: 'anthropic' },
         { name: 'duplicate', provider: 'unsupported' }
       ],
-      ui: {
-        showErrorsInOutline: true
-      }
+      ui: {}
     })
     stubModule(manifestPath, { host_permissions: ['http://127.0.0.1/*'] })
     delete require.cache[configModulePath]

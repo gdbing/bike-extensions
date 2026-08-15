@@ -31,7 +31,6 @@ const BASE_CONFIG: ExtensionConfig = {
     { name: 'claude-sonnet-4-5', provider: 'anthropic' }
   ],
   ui: {
-    showErrorsInOutline: true,
     markerColors: {
       user: '#2F6FDB'
     }
@@ -67,14 +66,12 @@ test('effective config overlays valid Bike defaults and preserves proxy config',
   defaults.set(USER_SETTING_KEYS.defaultModel, 'claude-sonnet-4-5')
   defaults.set(USER_SETTING_KEYS.maxTokens, 1024)
   defaults.set(USER_SETTING_KEYS.defaultSystemMessage, 'User system message')
-  defaults.set(USER_SETTING_KEYS.showErrorsInOutline, false)
 
   const effective = createEffectiveConfig(BASE_CONFIG, defaults)
 
   assert.equal(effective.requestDefaults.model, 'claude-sonnet-4-5')
   assert.equal(effective.requestDefaults.maxTokens, 1024)
   assert.equal(effective.defaultSystemMessage, 'User system message')
-  assert.equal(effective.ui.showErrorsInOutline, false)
   assert.deepEqual(effective.server, BASE_CONFIG.server)
   assert.equal(effective.pollingIntervalMs, BASE_CONFIG.pollingIntervalMs)
   assert.equal(effective.anthropicPromptCaching, true)
@@ -87,14 +84,12 @@ test('invalid Bike defaults fall back to config.json values', () => {
   defaults.set(USER_SETTING_KEYS.defaultModel, 'not-a-configured-model')
   defaults.set(USER_SETTING_KEYS.maxTokens, -1)
   defaults.set(USER_SETTING_KEYS.defaultSystemMessage, '')
-  defaults.set(USER_SETTING_KEYS.showErrorsInOutline, 'false')
 
   const effective = createEffectiveConfig(BASE_CONFIG, defaults)
 
   assert.equal(effective.requestDefaults.model, BASE_CONFIG.requestDefaults.model)
   assert.equal(effective.requestDefaults.maxTokens, BASE_CONFIG.requestDefaults.maxTokens)
   assert.equal(effective.defaultSystemMessage, BASE_CONFIG.defaultSystemMessage)
-  assert.equal(effective.ui.showErrorsInOutline, BASE_CONFIG.ui.showErrorsInOutline)
 })
 
 test('cleared settings read back from registered config defaults', () => {
@@ -104,22 +99,19 @@ test('cleared settings read back from registered config defaults', () => {
   applyUserSettingsPatch(defaults, BASE_CONFIG, {
     defaultModel: 'claude-sonnet-4-5',
     maxTokens: 2048,
-    defaultSystemMessage: 'Override',
-    showErrorsInOutline: false
+    defaultSystemMessage: 'Override'
   })
   applyUserSettingsPatch(defaults, BASE_CONFIG, {
     defaultModel: null,
     maxTokens: null,
-    defaultSystemMessage: null,
-    showErrorsInOutline: null
+    defaultSystemMessage: null
   })
 
   const snapshot = readUserSettingsSnapshot(BASE_CONFIG, defaults)
   assert.deepEqual(snapshot.values, {
     defaultModel: BASE_CONFIG.requestDefaults.model,
     maxTokens: BASE_CONFIG.requestDefaults.maxTokens,
-    defaultSystemMessage: BASE_CONFIG.defaultSystemMessage,
-    showErrorsInOutline: BASE_CONFIG.ui.showErrorsInOutline
+    defaultSystemMessage: BASE_CONFIG.defaultSystemMessage
   })
   assert.deepEqual(snapshot.modelOptions, ['claude-haiku-4-5', 'claude-sonnet-4-5'])
 })

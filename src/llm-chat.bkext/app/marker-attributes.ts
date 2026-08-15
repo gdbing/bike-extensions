@@ -11,7 +11,7 @@ function resolveMarkerAttributeValue(markerText: string): string | null {
   if (!match) return null
 
   const markerName = match[1]
-  if (markerName === 'user' || markerName === 'system' || markerName === 'error') {
+  if (markerName === 'user' || markerName === 'system') {
     return markerName
   }
   if (NON_MESSAGE_MARKERS.has(markerName)) {

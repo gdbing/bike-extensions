@@ -26,9 +26,7 @@ const CONFIG: ExtensionConfig = {
     { name: 'gpt-5.2', provider: 'openai' },
     { name: 'moonshotai/kimi-k2.6', provider: 'openrouter' }
   ],
-  ui: {
-    showErrorsInOutline: true
-  }
+  ui: {}
 }
 
 test('reads configured provider API key statuses from Bike Keychain', () => {

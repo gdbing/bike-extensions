@@ -95,9 +95,7 @@ Edit `src/llm-chat.bkext/config.json` to adjust:
 The extension reads these values at runtime and will error if required fields are missing or unsupported.
 Use `\\n` in `config.json` `defaultSystemMessage` for intended line breaks; the extension decodes those escapes before sending chat requests.
 
-The server host must also be allowed by `src/llm-chat.bkext/manifest.json` `host_permissions`. 
-
-`ui.showErrorsInOutline` is the `config.json` fallback for whether errors are inserted into the outline as `<error>` blocks (they are not parsed as assistant messages).
+The server host must also be allowed by `src/llm-chat.bkext/manifest.json` `host_permissions`.
 
 Set `anthropicPromptCaching` to `true` to use Anthropic's automatic prompt caching with a one-hour TTL. If the setting is absent or `false`, Anthropic requests are sent without `cache_control`.
 
@@ -142,12 +140,12 @@ After pressing `Shift+Cmd+L`, a model-named block will be added with the respons
 - Strict nesting: only indented content is included in messages
 - Configurable server endpoint, polling interval, model list, and fallback defaults (`config.json`)
 - Optional one-hour Anthropic prompt caching (`config.json`)
-- Bike Settings overrides for default model, max tokens, default system message, and outline error reporting
+- Bike Settings overrides for default model, max tokens, and default system message
 
 ### Message Parser Rules
 
 - Markers must be root-level rows matching `<name>`.
-- `<user>` → user role, `<system>` → system role; `<inline>`, `<model>`, `<config>`, and `<error>` markers are ignored; any other marker → assistant role.
+- `<user>` → user role, `<system>` → system role; `<inline>`, `<model>`, and `<config>` markers are ignored; any other marker → assistant role.
 - Only content nested under a marker is included; note rows and their descendants are skipped.
 - Special row types are converted to Markdown (`#` headings, `>` quotes, ordered/unordered/task lists, fenced code blocks).
 - Rich text attributes are converted to inline Markdown (`*italic*`, `**bold**`, `` `code` ``, `~~strikethrough~~`, `[links](url)`); highlights are ignored.
@@ -189,7 +187,7 @@ The extension parses the document and sends messages to the server. The server:
 
 The server is intentionally local-only: its configured host must be `127.0.0.1` or `localhost`, and it does not enable browser CORS. It is designed for Bike on the same machine, not as a network service.
 
-The extension inserts `<error>` marker rows when outline error reporting is enabled so failures are visible in the outline.
+Failures appear in Bike's editor status bar. Detailed diagnostics remain available in Bike Logs.
 
 The provider connection is streamed on the server side, while the extension fetches chunks by polling `GET /chunks/{sessionId}`.
 This polling design exists because the Bike extension runtime did not expose `ReadableStream` support for incremental HTTP response consumption.

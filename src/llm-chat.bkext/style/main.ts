@@ -7,7 +7,6 @@ type MarkerColors = {
   user?: string
   system?: string
   assistant?: string
-  error?: string
   default?: string
 }
 
@@ -15,7 +14,6 @@ const DEFAULT_COLORS: Required<MarkerColors> = {
   user: '#2F6FDB',
   system: '#B25E00',
   assistant: '#18794E',
-  error: '#C41C1C',
   default: '#6B7280'
 }
 
@@ -105,12 +103,6 @@ style.layer('row-formatting', (row, run, caret, viewport, include) => {
     })
   }
 
-  const errorColor = resolveColor('error')
-  if (errorColor) {
-    row(`.@${MARKER_ATTRIBUTE} = error`, (context, rowStyle) => {
-      rowStyle.text.color = errorColor
-    })
-  }
 })
 
 style.layer('run-formatting', (row, run, caret, viewport, include) => {

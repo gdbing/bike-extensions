@@ -4,7 +4,7 @@ import type { InlineResolver } from './inline-resolver'
 import { parseMessages } from './message-parser'
 import { parseConversationSettings } from './settings-parser'
 import { streamCompletion } from './providers/anthropic'
-import { insertStaticResponse, streamResponseToOutline } from './response-inserter'
+import { streamResponseToOutline } from './response-inserter'
 import {
   updateMarkerAttributesForChange,
   updateMarkerAttributes
@@ -36,7 +36,6 @@ async function sendMessageCommandAsync(context: CommandContext): Promise<void> {
     inlineResolver: createInlineResolver()
   }, {
     getConfig,
-    updateMarkerAttributes,
     openInlineDocumentsIfNeeded: (targetEditor, stopRow, originUrl) =>
       openInlineDocumentsIfNeeded(targetEditor, stopRow, originUrl, {
         canOpenURL,
@@ -54,7 +53,6 @@ async function sendMessageCommandAsync(context: CommandContext): Promise<void> {
     applyDefaultSystemMessage,
     streamCompletion,
     streamResponseToOutline,
-    insertStaticResponse,
     getResponseMarkerText
   })
   return

@@ -4,8 +4,7 @@ import type { ExtensionConfig } from './config'
 export const USER_SETTING_KEYS = {
   defaultModel: 'defaultModel',
   maxTokens: 'maxTokens',
-  defaultSystemMessage: 'defaultSystemMessage',
-  showErrorsInOutline: 'showErrorsInOutline'
+  defaultSystemMessage: 'defaultSystemMessage'
 } as const
 
 export type UserSettingKey = typeof USER_SETTING_KEYS[keyof typeof USER_SETTING_KEYS]
@@ -14,7 +13,6 @@ export type UserSettingsValues = {
   defaultModel: string
   maxTokens: number
   defaultSystemMessage: string
-  showErrorsInOutline: boolean
 }
 
 export type UserSettingsSnapshot = {
@@ -27,7 +25,6 @@ export type UserSettingsPatch = Partial<{
   defaultModel: string | null
   maxTokens: number | null
   defaultSystemMessage: string | null
-  showErrorsInOutline: boolean | null
 }>
 
 export type ProviderApiKeyStatus = {
@@ -48,8 +45,7 @@ export function registerConfigDefaults(defaultsStore: JSONStore, config: Extensi
     [USER_SETTING_KEYS.defaultSystemMessage]:
       typeof config.defaultSystemMessage === 'string'
         ? encodeStoredSystemMessage(config.defaultSystemMessage)
-        : null,
-    [USER_SETTING_KEYS.showErrorsInOutline]: config.ui.showErrorsInOutline
+        : null
   })
 }
 
@@ -66,11 +62,7 @@ export function createEffectiveConfig(
       model: values.defaultModel,
       maxTokens: values.maxTokens
     },
-    defaultSystemMessage: values.defaultSystemMessage,
-    ui: {
-      ...baseConfig.ui,
-      showErrorsInOutline: values.showErrorsInOutline
-    }
+    defaultSystemMessage: values.defaultSystemMessage
   }
 }
 
@@ -125,15 +117,6 @@ export function applyUserSettingsPatch(
       defaultsStore.set(USER_SETTING_KEYS.defaultSystemMessage, encodeStoredSystemMessage(value))
     }
   }
-
-  if (Object.prototype.hasOwnProperty.call(patch, 'showErrorsInOutline')) {
-    const value = patch.showErrorsInOutline
-    if (typeof value === 'boolean') {
-      defaultsStore.set(USER_SETTING_KEYS.showErrorsInOutline, value)
-    } else {
-      defaultsStore.delete(USER_SETTING_KEYS.showErrorsInOutline)
-    }
-  }
 }
 
 function readUserSettingsValues(
@@ -146,9 +129,7 @@ function readUserSettingsValues(
     maxTokens:
       readMaxTokens(defaultsStore) ?? baseConfig.requestDefaults.maxTokens,
     defaultSystemMessage:
-      readDefaultSystemMessage(defaultsStore) ?? baseConfig.defaultSystemMessage ?? '',
-    showErrorsInOutline:
-      readShowErrorsInOutline(defaultsStore) ?? baseConfig.ui.showErrorsInOutline
+      readDefaultSystemMessage(defaultsStore) ?? baseConfig.defaultSystemMessage ?? ''
   }
 }
 
@@ -173,11 +154,6 @@ function readDefaultSystemMessage(defaultsStore?: ReadableDefaultsStore): string
 
   const decoded = decodeStoredSystemMessage(value)
   return decoded.trim().length > 0 ? decoded : undefined
-}
-
-function readShowErrorsInOutline(defaultsStore?: ReadableDefaultsStore): boolean | undefined {
-  const value = readDefaultValue(defaultsStore, USER_SETTING_KEYS.showErrorsInOutline)
-  return typeof value === 'boolean' ? value : undefined
 }
 
 function readDefaultValue(

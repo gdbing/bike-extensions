@@ -35,12 +35,10 @@
     { "name": "z-ai/glm-5.2", "provider": "openrouter", "pricing": "0.76 / 2.42" }
   ],
   "ui": {
-    "showErrorsInOutline": true,
     "markerColors": {
       "user": "#2F6FDB",
       "system": "#B25E00",
       "assistant": "#18794E",
-      "error": "#C41C1C",
       "default": "#6B7280"
     }
   }

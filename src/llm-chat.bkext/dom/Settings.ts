@@ -4,7 +4,6 @@ type SettingsValues = {
   defaultModel: string
   maxTokens: number
   defaultSystemMessage: string
-  showErrorsInOutline: boolean
 }
 
 type ProviderApiKeyStatus = {
@@ -23,7 +22,6 @@ type SettingsPatch = Partial<{
   defaultModel: string | null
   maxTokens: number | null
   defaultSystemMessage: string | null
-  showErrorsInOutline: boolean | null
 }>
 
 type SettingsToDOMMessage = {
@@ -95,8 +93,7 @@ function renderSettings(
     createModelRow(context, snapshot),
     createMaxTokensRow(root, context, state, snapshot),
     createSystemMessageRow(root, context, state, snapshot),
-    ...createApiKeyRows(root, context, state, snapshot),
-    createErrorsRow(context, snapshot)
+    ...createApiKeyRows(root, context, state, snapshot)
   )
 }
 
@@ -207,29 +204,6 @@ function renderPendingSnapshot(
   const snapshot = state.pendingSnapshot
   state.pendingSnapshot = null
   renderSettings(root, context, state, snapshot)
-}
-
-function createErrorsRow(
-  context: DOMExtensionContext<SettingsProtocol>,
-  snapshot: SettingsSnapshot
-): HTMLDivElement {
-  const checkboxLabel = document.createElement('label')
-  Object.assign(checkboxLabel.style, {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '8px',
-    minHeight: '30px'
-  })
-
-  const checkbox = document.createElement('input')
-  checkbox.type = 'checkbox'
-  checkbox.checked = snapshot.values.showErrorsInOutline
-  checkbox.addEventListener('change', () => {
-    postPatch(context, { showErrorsInOutline: checkbox.checked })
-  })
-  checkboxLabel.append(checkbox, createLabelText('Errors in outline'))
-
-  return createRow(null, checkboxLabel)
 }
 
 function createApiKeyRows(
