@@ -101,7 +101,7 @@ Set `anthropicPromptCaching` to `true` to use Anthropic's automatic prompt cachi
 
 The default system message is only applied when no `<system>` marker appears before the cursor.
 
-The extension also provides an editor style named "LLM Chat" (Bike > Window > Style Sheets) to show marker colors and code styling. Marker colors are configured under `ui.markerColors`.
+The extension applies an editor style modifier that colors LLM Chat marker rows while preserving the selected Bike editor style. Marker colors are configured under `ui.markerColors`.
 
 ## Usage
 
