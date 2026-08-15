@@ -133,6 +133,54 @@ test('resolves relative inline paths and ignores markers after the stop row', as
   assert.equal(restored, 'file:///root/main.bike')
 })
 
+test('opens inline markers in heading conversation containers', async () => {
+  const mainDoc = buildOutline([
+    {
+      text: 'Conversation',
+      type: 'heading',
+      children: [
+        {
+          text: '<inline>',
+          children: [{ text: 'file:///heading-inline.bike' }]
+        },
+        {
+          text: '<user>',
+          children: [{ text: 'Hi', key: 'cursor' }]
+        }
+      ]
+    }
+  ])
+  const inlineDoc = buildOutline([
+    {
+      text: '<assistant>',
+      children: [{ text: 'Referenced reply' }]
+    }
+  ])
+  const openDocs = new Map<string, any>([['file:///main.bike', mainDoc.root]])
+  const opened: string[] = []
+  const deps: InlineOpenDependencies = {
+    canOpenURL: true,
+    openUrl: (url) => {
+      opened.push(url)
+      openDocs.set(url, inlineDoc.root)
+    },
+    isInlineDocumentOpen: (url) => openDocs.has(url),
+    getOpenDocumentRoot: (url) => openDocs.get(url) ?? null,
+    getEditorDocumentFileUrl: () => 'file:///main.bike',
+    restoreFrontmostDocument: () => {},
+    waitForInlineDocuments: async () => {}
+  }
+
+  await openInlineDocumentsIfNeeded(
+    makeEditor(mainDoc.root),
+    mainDoc.byKey['cursor'] as any,
+    'file:///main.bike',
+    deps
+  )
+
+  assert.deepEqual(opened, ['file:///heading-inline.bike'])
+})
+
 test('skips inline opening when openURL is unavailable', async () => {
   const mainDoc = buildOutline([
     {

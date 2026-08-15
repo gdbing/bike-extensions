@@ -2,7 +2,8 @@ import type { Row } from 'bike/app'
 import { collectInlineReferences, getLastRow, InlineResolver, resolveInlineReference } from './inline-resolver'
 import { isFileUrl } from './inline-path'
 import { Message } from './providers/types'
-import { isDescendant, nextRowAfterSubtree, walkVisibleMarkerRows } from './outline-walk'
+import { walkConversationMarkers } from './conversation-grammar'
+import { isDescendant, nextRowAfterSubtree } from './outline-walk'
 
 type ParseOptions = {
   inlineResolver?: InlineResolver
@@ -33,18 +34,18 @@ function parseMessagesInternal(
 ): Message[] {
   const messages: Message[] = []
 
-  walkVisibleMarkerRows(root, stopRow, ({ row, markerName }) => {
-    if (markerName === 'inline') {
+  walkConversationMarkers(root, stopRow, ({ row, name }) => {
+    if (name === 'inline') {
       const inlineMessages = resolveInlineMessages(row, options, inlineStack)
       messages.push(...inlineMessages)
       return
     }
 
-    if (markerName === 'model' || markerName === 'config') {
+    if (name === 'model' || name === 'config') {
       return
     }
 
-    const message = parseMessageMarker(row, markerName)
+    const message = parseMessageMarker(row, name)
     if (message.content.trim()) {
       messages.push(message)
     }

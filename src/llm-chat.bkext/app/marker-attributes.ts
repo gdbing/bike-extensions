@@ -1,16 +1,14 @@
 import type { Outline, OutlineChange, Row } from 'bike/app'
-import { walkVisibleMarkerRows } from './outline-walk'
+import {
+  conversationMarkerName,
+  walkConversationMarkers
+} from './conversation-grammar'
 
 export const MARKER_ATTRIBUTE = 'llm-marker'
 
 const NON_MESSAGE_MARKERS = new Set(['inline', 'model', 'config'])
 
-function resolveMarkerAttributeValue(markerText: string): string | null {
-  const normalized = markerText.trim().toLowerCase()
-  const match = normalized.match(/^<([^>]+)>$/)
-  if (!match) return null
-
-  const markerName = match[1]
+function markerAttributeValue(markerName: string): string {
   if (markerName === 'user' || markerName === 'system') {
     return markerName
   }
@@ -39,10 +37,8 @@ export function clearMarkerAttribute(row: Row): void {
 }
 
 export function updateMarkerAttribute(row: Row): void {
-  const value = isVisibleMarkerLocation(row)
-    ? resolveMarkerAttributeValue(row.text.string)
-    : null
-  applyMarkerAttribute(row, value)
+  const markerName = conversationMarkerName(row)
+  applyMarkerAttribute(row, markerName ? markerAttributeValue(markerName) : null)
 }
 
 export function updateMarkerAttributesForChange(
@@ -99,23 +95,11 @@ function visitSubtree(row: Row, visit: (row: Row) => void): void {
   }
 }
 
-function isVisibleMarkerLocation(row: Row): boolean {
-  let parent = row.parent
-  while (parent?.parent) {
-    if (parent.type !== 'heading') return false
-    parent = parent.parent
-  }
-  return Boolean(parent)
-}
-
 export function updateMarkerAttributes(root: Row): void {
   const desiredValues = new Map<Row, string>()
 
-  walkVisibleMarkerRows(root, undefined, (marker) => {
-    const value = resolveMarkerAttributeValue(marker.row.text.string)
-    if (value) {
-      desiredValues.set(marker.row, value)
-    }
+  walkConversationMarkers(root, undefined, (marker) => {
+    desiredValues.set(marker.row, markerAttributeValue(marker.name))
   })
 
   let row = root.firstChild

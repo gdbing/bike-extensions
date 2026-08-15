@@ -105,18 +105,35 @@ The extension applies an editor style modifier that colors LLM Chat marker rows 
 
 ## Usage
 
-1. Create message blocks using markers at the root level:
+1. Create message blocks using conversation markers:
    - `<user>` - Your message to the LLM
    - `<system>` - System instructions
    - `<assistant>` - Previous LLM responses (or any `<name>` marker)
-   - Markers **must be root-level rows**; nested `<name>` rows become tags inside messages
+   - Markers may be direct children of the document root or of heading-only containers
+   - A `<name>` row nested inside a message is a tag, not another conversation marker
 
 2. Nest your content under the markers (indented)
 
 3. Press `Shift+Cmd+L` to send (or run **LLM Chat: Send** from the command palette)
    - Tip: `Cmd+U` runs **LLM Chat: Insert User** to wrap the current selection in a `<user>` marker.
 
-The response will stream in under a model heading (for example, `<sonnet>` if `<model>` is set to `sonnet`, or the exact model name when using defaults/config).
+The response will stream under a model marker (for example, `<sonnet>` if `<model>` is set to `sonnet`, or the exact model name when using defaults/config). The new marker is inserted beside the current conversation unit in the same root or heading container.
+
+### Conversation Structure
+
+A conversation container is either the document root or a heading whose ancestors up to the root are all headings. Conversation markers are direct children of those containers. This allows a document to organize conversations with headings without making ordinary indented content ambiguous:
+
+```
+Project A (heading)
+  <system>
+    Keep answers brief.
+  <user>
+    Summarize the project.
+```
+
+Nested headings may contain their own markers. A marker-looking row below an ordinary body row is not part of the conversation grammar. A marker-looking row inside a message is parsed as a tag in that message.
+
+LLM Chat uses this same container rule when parsing messages and settings, opening inline documents, coloring markers, inserting `<user>`, and placing streamed responses.
 
 ## Example Document
 
@@ -144,19 +161,19 @@ After pressing `Shift+Cmd+L`, a model-named block will be added with the respons
 
 ### Message Parser Rules
 
-- Markers must be root-level rows matching `<name>`.
+- Markers must be direct children of the document root or a heading-only container and match `<name>`.
 - `<user>` → user role, `<system>` → system role; `<inline>`, `<model>`, and `<config>` markers are ignored; any other marker → assistant role.
 - Only content nested under a marker is included; note rows and their descendants are skipped.
 - Special row types are converted to Markdown (`#` headings, `>` quotes, ordered/unordered/task lists, fenced code blocks).
 - Rich text attributes are converted to inline Markdown (`*italic*`, `**bold**`, `` `code` ``, `~~strikethrough~~`, `[links](url)`); highlights are ignored.
 - Parsing stops after the marker that contains the cursor row.
 - Tags are indented `<name>` rows inside a message; they emit open/close tags and de-indent their contents.
-- `<inline>` markers are root-level rows whose children list file URLs (or document display names). If a file URL or relative filename is provided, LLM Chat attempts to open it (requires `openURL` permission) before parsing; relative filenames resolve against the current document's folder, and nested inlines resolve relative to their own documents. Inline resolution follows link attributes first, then visible text, and cycles are errors.
+- `<inline>` markers follow the same conversation-container rule. Their children list file URLs (or document display names). If a file URL or relative filename is provided, LLM Chat attempts to open it (requires `openURL` permission) before parsing; relative filenames resolve against the current document's folder, and nested inlines resolve relative to their own documents. Inline resolution follows link attributes first, then visible text, and cycles are errors.
 
 ### Outline Config Markers
 
 - `<model>`: first non-empty line under the marker is matched (case-insensitive) against the ordered `models` list in `config.json`. The first match wins; unknown models raise errors. The provider is selected automatically from the matched model (or constrained by `<config>` `provider` if set).
-- `<config>`: root-level marker with `key: value` lines (simple scalars). Allowed keys: `model` (exact string), `provider` (from the configured `models` list), `maxTokens` (positive number), `temperature` (0–2), `reasoningEffort` (`none`/`low`/`medium`/`high` for OpenAI). Unknown keys or invalid values raise errors.
+- `<config>`: conversation marker with `key: value` lines (simple scalars). Allowed keys: `model` (exact string), `provider` (from the configured `models` list), `maxTokens` (positive number), `temperature` (0–2), `reasoningEffort` (`none`/`low`/`medium`/`high` for OpenAI). Unknown keys or invalid values raise errors.
 - Multiple markers are merged in document order; later values win. Markers after the cursor row are ignored.
 - Fuzzy model matching: `<model>` also supports substring matching (e.g., `sonnet` matches `claude-sonnet-4-5`) and in-order token matching (e.g., `sonnet 4.5` matches `claude-sonnet-4-5`).
 

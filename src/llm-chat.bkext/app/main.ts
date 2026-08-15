@@ -1,4 +1,4 @@
-import { AppExtensionContext, CommandContext, OutlineEditor, Row, URL, Selection, Affinity } from 'bike/app'
+import { AppExtensionContext, CommandContext, OutlineEditor, Row, URL } from 'bike/app'
 import { getConfig } from './config'
 import type { InlineResolver } from './inline-resolver'
 import { parseMessages } from './message-parser'
@@ -12,6 +12,7 @@ import {
 import { applyDefaultSystemMessage } from './system-message'
 import { runChatCommand, getResponseMarkerText } from './chat-command'
 import { openInlineDocumentsIfNeeded } from './inline-opener'
+import { insertUserMarker } from './insert-user-marker'
 import { registerSettings } from './settings-controller'
 
 // Unique instance ID for debugging
@@ -70,105 +71,7 @@ function insertUserMarkerCommand(context: CommandContext): boolean {
 
   const selection = context.selection ?? editor.selection
   if (!selection) return false
-
-  const outline = editor.outline
-  const selectedRows = selection.rows
-  if (selectedRows.length === 0) return false
-
-  const row = selection.row
-  const isSingleRowSelection = selectedRows.length === 1
-  const isRowEmpty = row.text.string.trim().length === 0
-  const isCaretSelection = selection.type === 'caret' || selection.type === 'text'
-  const selectionSnapshot = snapshotSelection(selection)
-
-  editor.transaction({ label: 'Insert <user>', animate: 'default' }, () => {
-    if (isCaretSelection && isSingleRowSelection && isRowEmpty) {
-      const root = outline.root
-      if (row.parent && row.parent.id !== root.id) {
-        let topLevel = row
-        while (topLevel.parent && topLevel.parent.id !== root.id) {
-          topLevel = topLevel.parent
-        }
-        outline.moveRows([row], root, topLevel.nextSibling)
-      }
-      const currentText = row.text.string
-      row.text.replace([0, currentText.length], '<user>')
-      const childRow = outline.insertRows([{ text: '' }], row, row.firstChild)[0]
-      editor.selectCaret(childRow, 0)
-      return
-    }
-
-    const startRow =
-      selection.type === 'block'
-        ? selection.detail.startRow
-        : selection.row
-    const parent = startRow.parent ?? outline.root
-    const markerRow = outline.insertRows([{ text: '<user>' }], parent, startRow)[0]
-    outline.moveRows(selectedRows, markerRow)
-    restoreSelection(editor, selectionSnapshot)
-  })
-
-  return true
-}
-
-type SelectionSnapshot =
-  | { type: 'caret'; row: Row; char: number; runAffinity?: Affinity; lineAffinity: Affinity }
-  | { type: 'text'; row: Row; anchor: number; head: number }
-  | { type: 'block'; anchorRow: Row; headRow: Row }
-  | null
-
-function snapshotSelection(selection: Selection): SelectionSnapshot {
-  if (selection.type === 'caret') {
-    return {
-      type: 'caret',
-      row: selection.row,
-      char: selection.detail.char,
-      runAffinity: selection.detail.runAffinity,
-      lineAffinity: selection.detail.lineAffinity
-    }
-  }
-
-  if (selection.type === 'text') {
-    return {
-      type: 'text',
-      row: selection.row,
-      anchor: selection.detail.anchorChar,
-      head: selection.detail.headChar
-    }
-  }
-
-  if (selection.type === 'block') {
-    return {
-      type: 'block',
-      anchorRow: selection.detail.anchorRow,
-      headRow: selection.detail.headRow
-    }
-  }
-
-  return null
-}
-
-function restoreSelection(editor: OutlineEditor, selection: SelectionSnapshot): void {
-  if (!selection) return
-
-  if (selection.type === 'caret') {
-    editor.selectCaret(
-      selection.row,
-      selection.char,
-      selection.runAffinity,
-      selection.lineAffinity
-    )
-    return
-  }
-
-  if (selection.type === 'text') {
-    editor.selectText(selection.row, selection.anchor, selection.head)
-    return
-  }
-
-  if (selection.type === 'block') {
-    editor.selectRows(selection.anchorRow, selection.headRow)
-  }
+  return insertUserMarker(editor, selection)
 }
 
 export async function activate(context: AppExtensionContext) {

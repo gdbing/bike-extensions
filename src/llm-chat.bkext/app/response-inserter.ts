@@ -1,4 +1,5 @@
 import type { Outline, Row, RowTemplate } from 'bike/app'
+import { getConversationMarkerPlacement } from './conversation-grammar'
 import { isMarkdownCodeFence, parseMarkdownLine } from './markdown'
 
 const STREAM_SPINNER = {
@@ -7,15 +8,12 @@ const STREAM_SPINNER = {
 }
 
 function createMarkerRow(outline: Outline, afterRow: Row, markerText: string): Row {
-  let rootLevelRow = afterRow
-  while (rootLevelRow.level > 1 && rootLevelRow.parent) {
-    rootLevelRow = rootLevelRow.parent
-  }
+  const placement = getConversationMarkerPlacement(afterRow)
 
   return outline.insertRows(
     [{ text: markerText }],
-    outline.root,
-    rootLevelRow.nextSibling
+    placement.container,
+    placement.boundary.nextSibling
   )[0]
 }
 

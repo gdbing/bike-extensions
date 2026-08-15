@@ -1,4 +1,5 @@
 import type { OutlineEditor, Row } from 'bike/app'
+import { walkConversationMarkers } from './conversation-grammar'
 import { collectInlineReferences, getLastRow } from './inline-resolver'
 import { hasUrlScheme, isFileUrl, resolveRelativeFileUrl } from './inline-path'
 
@@ -91,36 +92,25 @@ export function collectInlineFileUrls(
   stopRow: Row,
   documentFileUrl: string | null
 ): string[] {
-  const stopMarker = getStopMarker(stopRow)
   const urls = new Set<string>()
-  let row = root.firstChild
 
-  while (row) {
-    if (row.type !== 'note') {
-      const text = row.text.string.trim().toLowerCase()
-      const markerMatch = text.match(/^<([^>]+)>$/)
-      if (markerMatch && markerMatch[1] === 'inline') {
-        const references = collectInlineReferences(row)
-        for (const reference of references) {
-          const url = extractInlineFileUrl(reference)
-          if (url) {
-            urls.add(url)
-            continue
-          }
-          if (!documentFileUrl) continue
-          const relativeUrl = resolveInlineRelativeFileUrl(reference, documentFileUrl)
-          if (relativeUrl) {
-            urls.add(relativeUrl)
-          }
-        }
+  walkConversationMarkers(root, stopRow, ({ row, name }) => {
+    if (name !== 'inline') return
+
+    const references = collectInlineReferences(row)
+    for (const reference of references) {
+      const url = extractInlineFileUrl(reference)
+      if (url) {
+        urls.add(url)
+        continue
+      }
+      if (!documentFileUrl) continue
+      const relativeUrl = resolveInlineRelativeFileUrl(reference, documentFileUrl)
+      if (relativeUrl) {
+        urls.add(relativeUrl)
       }
     }
-
-    if (row.id === stopMarker.id) {
-      break
-    }
-    row = row.nextSibling
-  }
+  })
 
   return Array.from(urls)
 }
@@ -144,14 +134,6 @@ function resolveInlineRelativeFileUrl(
   if (isFileUrl(candidate)) return candidate
   if (hasUrlScheme(candidate)) return null
   return resolveRelativeFileUrl(baseFileUrl, candidate)
-}
-
-function getStopMarker(stopRow: Row): Row {
-  let stopMarker = stopRow
-  while (stopMarker.level > 1 && stopMarker.parent) {
-    stopMarker = stopMarker.parent
-  }
-  return stopMarker
 }
 
 async function defaultWaitForInlineDocuments(

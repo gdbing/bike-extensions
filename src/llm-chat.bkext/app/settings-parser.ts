@@ -1,6 +1,7 @@
 import type { Row } from 'bike/app'
 import { getConfig, ModelDefinition, ProviderName } from './config'
-import { isDescendant, nextRowAfterSubtree, walkVisibleMarkerRows } from './outline-walk'
+import { walkConversationMarkers } from './conversation-grammar'
+import { isDescendant, nextRowAfterSubtree } from './outline-walk'
 
 export interface ConversationSettings {
   model?: string
@@ -26,8 +27,8 @@ export function parseConversationSettings(
     resolvedModelDefinitions.map(model => model.provider)
   )
 
-  walkVisibleMarkerRows(root, stopRow, ({ row, markerName }) => {
-    if (markerName === 'model') {
+  walkConversationMarkers(root, stopRow, ({ row, name }) => {
+    if (name === 'model') {
       const modelValue = readFirstContentLine(row)
       if (!modelValue) {
         settings.errors.push('Empty <model> marker')
@@ -37,7 +38,7 @@ export function parseConversationSettings(
       return
     }
 
-    if (markerName === 'config') {
+    if (name === 'config') {
       const configResult = parseConfigBlock(row, allowedProviders)
       settings.errors.push(...configResult.errors)
       if (configResult.values.model) {

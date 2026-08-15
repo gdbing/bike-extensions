@@ -90,6 +90,21 @@ test('does not mark marker-looking rows hidden under ordinary body rows', () => 
   assert.equal(byKey['visible-user'].attributes[MARKER_ATTRIBUTE], 'user')
 })
 
+test('does not treat heading rows with marker text as conversation markers', () => {
+  const { root, byKey } = buildOutline([
+    {
+      text: '<user>',
+      type: 'heading',
+      key: 'marker-heading',
+      attributes: { [MARKER_ATTRIBUTE]: 'user' }
+    }
+  ])
+
+  updateMarkerAttributes(root as any)
+
+  assert.equal(byKey['marker-heading'].attributes[MARKER_ATTRIBUTE], undefined)
+})
+
 test('does not rewrite marker attributes when they are already current', () => {
   const { root, byKey } = buildOutline([
     {

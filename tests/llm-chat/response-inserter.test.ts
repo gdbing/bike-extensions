@@ -23,6 +23,31 @@ test('streaming responses insert newest output directly after the marker', async
   assert.equal(rootChildren[2].children[0].text.string, 'First reply')
 })
 
+test('streaming responses stay in the message heading container', async () => {
+  const outerHeading = createRow('Outer', undefined, 'heading')
+  const conversationHeading = createRow('Conversation', outerHeading, 'heading')
+  const userRow = createRow('<user>', conversationHeading)
+  const promptRow = createRow('Prompt', userRow)
+  const followingRow = createRow('Following row', conversationHeading)
+  userRow.children.push(promptRow)
+  conversationHeading.children.push(userRow, followingRow)
+  outerHeading.children.push(conversationHeading)
+  const outline = new FakeOutline([outerHeading])
+
+  await streamResponseToOutline(
+    outline as any,
+    promptRow as any,
+    makeTokenStream('Nested reply')
+  )
+
+  assert.equal(outline.root.children.length, 1)
+  assert.deepEqual(
+    conversationHeading.children.map(row => row.text.string),
+    ['<user>', '<assistant>', 'Following row']
+  )
+  assert.equal(conversationHeading.children[1].children[0].text.string, 'Nested reply')
+})
+
 test('streamResponseToOutline shows a spinner before the first token arrives', async () => {
   const userRow = createRow('<user>')
   const outline = new FakeOutline([userRow])
