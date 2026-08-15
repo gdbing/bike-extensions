@@ -2,7 +2,7 @@ import base64
 import json
 import os
 import time
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Dict, Iterator, List, Optional, Tuple, Union
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -17,6 +17,10 @@ UPSTREAM_TIMEOUT_SECONDS = 120
 
 
 class BorrowCodexKeyError(Exception):
+    pass
+
+
+class StreamProtocolError(Exception):
     pass
 
 
@@ -147,6 +151,98 @@ def set_session_value(sessions, session_id: str, sessions_lock, key: str, value)
         session[key] = value
 
     touch_session(sessions, session_id, sessions_lock, update)
+
+
+def update_session_usage(sessions, session_id: str, sessions_lock, usage) -> None:
+    if not isinstance(usage, dict):
+        return
+
+    def update(session):
+        current_usage = session.setdefault("usage", {})
+        if isinstance(current_usage, dict):
+            current_usage.update(usage)
+        else:
+            session["usage"] = dict(usage)
+
+    touch_session(sessions, session_id, sessions_lock, update)
+
+
+def set_session_error(sessions, session_id: str, sessions_lock, message: str) -> None:
+    def update(session):
+        session["error"] = message
+        session["done"] = True
+
+    touch_session(sessions, session_id, sessions_lock, update)
+
+
+def iter_sse_events(response) -> Iterator[Optional[Dict[str, object]]]:
+    data_lines: List[str] = []
+
+    def parse_event() -> Optional[Dict[str, object]]:
+        data = "\n".join(data_lines)
+        data_lines.clear()
+        if data == "[DONE]":
+            return None
+        try:
+            event = json.loads(data)
+        except json.JSONDecodeError as error:
+            raise StreamProtocolError("Provider stream contained invalid JSON") from error
+        if not isinstance(event, dict):
+            raise StreamProtocolError("Provider stream event must be a JSON object")
+        return event
+
+    for raw_line in response:
+        try:
+            line = raw_line.decode("utf-8") if isinstance(raw_line, bytes) else str(raw_line)
+        except UnicodeDecodeError as error:
+            raise StreamProtocolError("Provider stream was not valid UTF-8") from error
+
+        line = line.rstrip("\r\n")
+        if line == "":
+            if data_lines:
+                yield parse_event()
+            continue
+        if line.startswith(":"):
+            continue
+        if line.startswith("data:"):
+            value = line[5:]
+            if value.startswith(" "):
+                value = value[1:]
+            data_lines.append(value)
+
+    if data_lines:
+        yield parse_event()
+
+
+def event_error_message(event: Dict[str, object], fallback: str) -> str:
+    response = event.get("response")
+    response_error = response.get("error") if isinstance(response, dict) else None
+    error = event.get("error") or response_error
+
+    message = event.get("message")
+    code = event.get("code")
+    if isinstance(error, dict):
+        message = error.get("message") or message
+        code = error.get("code") or error.get("type") or code
+    elif isinstance(error, str):
+        message = error
+
+    error_type = event.get("error_type")
+    label = error_type if isinstance(error_type, str) else code
+    if isinstance(message, str) and message:
+        return f"{message} ({label})" if isinstance(label, str) and label else message
+    if isinstance(label, str) and label:
+        return f"{fallback} ({label})"
+    return fallback
+
+
+def incomplete_response_message(event: Dict[str, object]) -> str:
+    response = event.get("response")
+    details = response.get("incomplete_details") if isinstance(response, dict) else None
+    reason = details.get("reason") if isinstance(details, dict) else None
+    if isinstance(reason, str) and reason:
+        return f"Provider response was incomplete ({reason})"
+    return "Provider response was incomplete"
 
 
 def merge_assistant_runs(conversation: List[Message]) -> List[Message]:
@@ -284,36 +380,54 @@ class AnthropicProvider(Provider):
 
         try:
             with urlopen(req, timeout=UPSTREAM_TIMEOUT_SECONDS) as response:
-                buffer = ""
-                for chunk in response:
-                    buffer += chunk.decode("utf-8")
+                for event in iter_sse_events(response):
+                    if event is None:
+                        set_session_value(sessions, session_id, sessions_lock, "done", True)
+                        return
 
-                    # Process complete lines
-                    while "\n" in buffer:
-                        line, buffer = buffer.split("\n", 1)
-                        line = line.strip()
+                    event_type = event.get("type")
+                    if event_type == "message_start":
+                        message = event.get("message")
+                        if isinstance(message, dict):
+                            update_session_usage(
+                                sessions,
+                                session_id,
+                                sessions_lock,
+                                message.get("usage"),
+                            )
+                    elif event_type == "content_block_delta":
+                        delta = event.get("delta")
+                        if isinstance(delta, dict) and delta.get("type") == "text_delta":
+                            text = delta.get("text")
+                            if not isinstance(text, str):
+                                raise StreamProtocolError("Anthropic text delta must be a string")
+                            if text:
+                                def add_chunk(session):
+                                    session["chunks"].append(text)
 
-                        if line.startswith("data: "):
-                            data = line[6:]
-                            if data == "[DONE]":
-                                with sessions_lock:
-                                    if session_id in sessions:
-                                        sessions[session_id]["done"] = True
-                                return
+                                touch_session(sessions, session_id, sessions_lock, add_chunk)
+                    elif event_type == "message_delta":
+                        update_session_usage(
+                            sessions,
+                            session_id,
+                            sessions_lock,
+                            event.get("usage"),
+                        )
+                    elif event_type == "error":
+                        set_session_error(
+                            sessions,
+                            session_id,
+                            sessions_lock,
+                            event_error_message(event, "Anthropic stream error"),
+                        )
+                        return
+                    elif event_type == "message_stop":
+                        set_session_value(sessions, session_id, sessions_lock, "done", True)
+                        return
 
-                            try:
-                                parsed = json.loads(data)
-                                if parsed.get("type") == "content_block_delta":
-                                    delta = parsed.get("delta", {})
-                                    if delta.get("type") == "text_delta":
-                                        text = delta.get("text", "")
-                                        if text:
-                                            def add_chunk(session):
-                                                session["chunks"].append(text)
-
-                                            touch_session(sessions, session_id, sessions_lock, add_chunk)
-                            except json.JSONDecodeError:
-                                pass
+                raise StreamProtocolError(
+                    "Anthropic stream ended before a message_stop event"
+                )
 
         except HTTPError as e:
             error_body = e.read().decode("utf-8")
@@ -400,60 +514,80 @@ class OpenAIProvider(Provider):
                 headers=self._headers(api_key),
             )
             with urlopen(req, timeout=UPSTREAM_TIMEOUT_SECONDS) as response:
-                buffer = ""
-                for chunk in response:
-                    buffer += chunk.decode("utf-8")
-                    while "\n" in buffer:
-                        line, buffer = buffer.split("\n", 1)
-                        line = line.strip()
-                        if not line:
-                            continue
-                        if line.startswith("data: "):
-                            data = line[6:]
-                            if data == "[DONE]":
-                                with sessions_lock:
-                                    if session_id in sessions:
-                                        sessions[session_id]["done"] = True
+                for event in iter_sse_events(response):
+                    if event is None:
+                        set_session_value(sessions, session_id, sessions_lock, "done", True)
+                        return
+
+                    event_type = event.get("type")
+                    if event_type in (
+                        "response.output_text.delta",
+                        "response.content_part.delta",
+                    ):
+                        text = event.get("delta")
+                        if not isinstance(text, str):
+                            raise StreamProtocolError("Response text delta must be a string")
+                        if text:
+                            def add_chunk(session):
+                                session["chunks"].append(text)
+
+                            touch_session(sessions, session_id, sessions_lock, add_chunk)
+                    elif event_type in ("error", "response.error", "response.failed"):
+                        set_session_error(
+                            sessions,
+                            session_id,
+                            sessions_lock,
+                            event_error_message(event, "Provider stream error"),
+                        )
+                        return
+                    elif event_type == "response.incomplete":
+                        set_session_error(
+                            sessions,
+                            session_id,
+                            sessions_lock,
+                            incomplete_response_message(event),
+                        )
+                        return
+                    elif event_type in ("response.completed", "response.done"):
+                        response_data = event.get("response")
+                        if isinstance(response_data, dict):
+                            if response_data.get("error"):
+                                set_session_error(
+                                    sessions,
+                                    session_id,
+                                    sessions_lock,
+                                    event_error_message(event, "Provider response failed"),
+                                )
                                 return
-                            try:
-                                parsed = json.loads(data)
-                                event_type = parsed.get("type")
-                                if event_type == "response.output_text.delta":
-                                    text = parsed.get("delta") or ""
-                                    if text:
-                                        def add_chunk(session):
-                                            session["chunks"].append(text)
+                            status = response_data.get("status")
+                            if status == "incomplete":
+                                set_session_error(
+                                    sessions,
+                                    session_id,
+                                    sessions_lock,
+                                    incomplete_response_message(event),
+                                )
+                                return
+                            if status == "failed":
+                                set_session_error(
+                                    sessions,
+                                    session_id,
+                                    sessions_lock,
+                                    event_error_message(event, "Provider response failed"),
+                                )
+                                return
+                            update_session_usage(
+                                sessions,
+                                session_id,
+                                sessions_lock,
+                                response_data.get("usage"),
+                            )
+                        set_session_value(sessions, session_id, sessions_lock, "done", True)
+                        return
 
-                                        touch_session(sessions, session_id, sessions_lock, add_chunk)
-                                if event_type == "response.error":
-                                    error_info = parsed.get("error") or {}
-                                    message = error_info.get("message") or str(error_info) or "Unknown error"
-                                    def set_error(session):
-                                        session["error"] = message
-                                        session["done"] = True
-
-                                    touch_session(sessions, session_id, sessions_lock, set_error)
-                                    return
-                                if event_type == "response.completed":
-                                    error_info = (parsed.get("response") or {}).get("error")
-                                    if error_info:
-                                        message = error_info.get("message") or str(error_info) or "Unknown error"
-                                        def set_error(session):
-                                            session["error"] = message
-                                            session["done"] = True
-
-                                        touch_session(sessions, session_id, sessions_lock, set_error)
-                                        return
-                                    set_session_value(
-                                        sessions,
-                                        session_id,
-                                        sessions_lock,
-                                        "done",
-                                        True
-                                    )
-                                    return
-                            except json.JSONDecodeError:
-                                pass
+                raise StreamProtocolError(
+                    "Provider stream ended before a completion event"
+                )
         except HTTPError as e:
             error_body = e.read().decode("utf-8")
             set_session_value(

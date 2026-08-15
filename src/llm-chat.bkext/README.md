@@ -195,7 +195,7 @@ This polling design exists because the Bike extension runtime did not expose `Re
 ## API (local server)
 
 - **POST** `/chat` — body: `{ messages, model?, maxTokens?, temperature?, provider?, reasoningEffort?, anthropicPromptCaching? }` → `{ sessionId }`
-- **GET** `/chunks/{sessionId}` — returns `{ chunks: string[], done: boolean, error: string | null }`
+- **GET** `/chunks/{sessionId}` — returns `{ chunks: string[], done: boolean, error: string | null, usage: object | null }`
 
 ## Testing
 

@@ -1,0 +1,12 @@
+: OPENROUTER PROCESSING
+
+data: {"type":"response.created","response":{"id":"resp_456","status":"in_progress"}}
+
+data: {"type":"response.content_part.delta","response_id":"resp_456","output_index":0,"content_index":0,"delta":"Once"}
+
+data: {"type":"response.content_part.delta","response_id":"resp_456","output_index":0,"content_index":0,"delta":" upon"}
+
+data: {"type":"response.done","response":{"id":"resp_456","status":"completed","error":null,"usage":{"input_tokens":12,"output_tokens":45,"total_tokens":57}}}
+
+data: [DONE]
+

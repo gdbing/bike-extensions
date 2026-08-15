@@ -1,0 +1,4 @@
+data: {"type":"response.content_part.delta","response_id":"resp_456","delta":"Partial"}
+
+data: {"type":"response.failed","error_type":"authentication","response":{"id":"resp_456","status":"failed","error":{"code":"server_error","message":"Provider authentication failed"}}}
+

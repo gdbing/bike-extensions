@@ -1,0 +1,8 @@
+data: {"type":"response.created","response":{"id":"resp_123","status":"in_progress"}}
+
+data: {"type":"response.output_text.delta","item_id":"msg_123","delta":"Hello"}
+
+data: {"type":"response.output_text.delta","item_id":"msg_123","delta":"!"}
+
+data: {"type":"response.completed","response":{"id":"resp_123","status":"completed","error":null,"usage":{"input_tokens":9,"output_tokens":4,"total_tokens":13}}}
+
