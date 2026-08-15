@@ -13,7 +13,7 @@
     "typecheck:navigation": "tsc --noEmit --project src/navigation.bkext/tsconfig.app.json",
     "test": "npm run test:inlining && npm run test:llm-chat",
     "test:inlining": "tsc --project configs/tsconfig.inlining-tests.json --outDir out/tests/inlining && node out/tests/inlining/tests/inlining/run-tests.js",
-    "test:llm-chat": "tsc --project configs/tsconfig.tests.json --outDir out/tests/llm-chat && node out/tests/llm-chat/tests/llm-chat/run-tests.js && python3 src/llm-chat.bkext/proxy/providers_test.py",
+    "test:llm-chat": "tsc --project configs/tsconfig.tests.json --outDir out/tests/llm-chat && node out/tests/llm-chat/tests/llm-chat/run-tests.js && python3 -m unittest discover -s src/llm-chat.bkext/proxy -p '*_test.py'",
     "build:install": "bike-ext build --install",
     "build:install:inlining": "bike-ext build inlining --install",
     "build:install:llm-chat": "bike-ext build llm-chat --install",

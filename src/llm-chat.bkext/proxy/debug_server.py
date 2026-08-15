@@ -9,7 +9,7 @@ This server prints the parsed messages without calling any API.
 """
 
 import json
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 
@@ -26,6 +26,8 @@ def load_config() -> dict:
 
 CONFIG = load_config()
 PORT = int(CONFIG.get("server", {}).get("port", 3033) or 3033)
+HOST = CONFIG.get("server", {}).get("host", "127.0.0.1")
+MAX_REQUEST_BODY_BYTES = 1_000_000
 
 
 class DebugHandler(BaseHTTPRequestHandler):
@@ -33,23 +35,31 @@ class DebugHandler(BaseHTTPRequestHandler):
         pass  # Suppress default logging
 
     def send_json(self, data, status=200):
+        encoded = json.dumps(data).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Content-Length", str(len(encoded)))
         self.end_headers()
-        self.wfile.write(json.dumps(data).encode())
-
-    def do_OPTIONS(self):
-        self.send_response(200)
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
-        self.end_headers()
+        self.wfile.write(encoded)
 
     def do_POST(self):
         if self.path == "/chat":
-            content_length = int(self.headers.get("Content-Length", 0))
-            body = json.loads(self.rfile.read(content_length))
+            try:
+                content_length = int(self.headers.get("Content-Length", 0))
+            except ValueError:
+                self.send_json({"error": "Invalid Content-Length"}, 400)
+                return
+            if content_length <= 0 or content_length > MAX_REQUEST_BODY_BYTES:
+                self.send_json({"error": "Invalid request body size"}, 400)
+                return
+            try:
+                body = json.loads(self.rfile.read(content_length))
+            except json.JSONDecodeError:
+                self.send_json({"error": "Request body must be valid JSON"}, 400)
+                return
+            if not isinstance(body, dict):
+                self.send_json({"error": "Request body must be a JSON object"}, 400)
+                return
 
             messages = body.get("messages", [])
             model = body.get("model", "claude-3-5-haiku-20241022")
@@ -105,10 +115,10 @@ class DebugHandler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print(f"LLM Chat DEBUG Server on http://localhost:{PORT}")
+    print(f"LLM Chat DEBUG Server on http://{HOST}:{PORT}")
     print("   This server prints requests without calling any API")
     print("   Press Ctrl+C to stop\n")
-    server = HTTPServer(("localhost", PORT), DebugHandler)
+    server = ThreadingHTTPServer((HOST, PORT), DebugHandler)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

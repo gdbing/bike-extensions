@@ -13,6 +13,7 @@ CODEX_REFRESH_URL = "https://auth.openai.com/oauth/token"
 CODEX_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
 CODEX_BASE_URL = "https://chatgpt.com/backend-api/codex"
 CODEX_REFRESH_SKEW_SECONDS = 30
+UPSTREAM_TIMEOUT_SECONDS = 120
 
 
 class BorrowCodexKeyError(Exception):
@@ -113,7 +114,7 @@ def _refresh_codex_token(refresh_token: str) -> Dict[str, object]:
         headers={"Content-Type": "application/json"},
     )
     try:
-        with urlopen(req) as response:
+        with urlopen(req, timeout=UPSTREAM_TIMEOUT_SECONDS) as response:
             return json.loads(response.read())
     except HTTPError as e:
         error_body = e.read().decode("utf-8", errors="replace")
@@ -282,7 +283,7 @@ class AnthropicProvider(Provider):
         )
 
         try:
-            with urlopen(req) as response:
+            with urlopen(req, timeout=UPSTREAM_TIMEOUT_SECONDS) as response:
                 buffer = ""
                 for chunk in response:
                     buffer += chunk.decode("utf-8")
@@ -398,7 +399,7 @@ class OpenAIProvider(Provider):
                 data=json.dumps(body).encode(),
                 headers=self._headers(api_key),
             )
-            with urlopen(req) as response:
+            with urlopen(req, timeout=UPSTREAM_TIMEOUT_SECONDS) as response:
                 buffer = ""
                 for chunk in response:
                     buffer += chunk.decode("utf-8")

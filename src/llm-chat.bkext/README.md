@@ -187,6 +187,8 @@ The extension parses the document and sends messages to the server. The server:
 - Handles provider-specific logic (system message handling, etc.)
 - Streams responses back to the extension
 
+The server is intentionally local-only: its configured host must be `127.0.0.1` or `localhost`, and it does not enable browser CORS. It is designed for Bike on the same machine, not as a network service.
+
 The extension inserts `<error>` marker rows when outline error reporting is enabled so failures are visible in the outline.
 
 The provider connection is streamed on the server side, while the extension fetches chunks by polling `GET /chunks/{sessionId}`.

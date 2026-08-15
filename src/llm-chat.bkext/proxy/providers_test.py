@@ -2,13 +2,15 @@ import json
 import base64
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from providers import (
     AnthropicProvider,
     OpenAICodexProvider,
     OpenAIProvider,
     OpenRouterProvider,
+    UPSTREAM_TIMEOUT_SECONDS,
+    _refresh_codex_token,
     borrow_codex_key,
     merge_same_role_runs,
 )
@@ -19,6 +21,20 @@ from server import (
     strip_json_comments,
     validate_config,
 )
+
+
+class FakeJsonResponse:
+    def __init__(self, value: dict):
+        self.value = value
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        return False
+
+    def read(self) -> bytes:
+        return json.dumps(self.value).encode()
 
 
 class MergeSameRoleRunsTests(unittest.TestCase):
@@ -318,6 +334,16 @@ class OpenAICodexProviderTests(unittest.TestCase):
 
         self.assertEqual(borrowed_access_token, access_token)
         self.assertEqual(account_id, "account-id")
+
+    def test_refresh_request_has_bounded_timeout(self) -> None:
+        with patch(
+            "providers.urlopen",
+            return_value=FakeJsonResponse({"access_token": "new-token"}),
+        ) as mocked_urlopen:
+            result = _refresh_codex_token("refresh-token")
+
+        self.assertEqual(result, {"access_token": "new-token"})
+        mocked_urlopen.assert_called_once_with(ANY, timeout=UPSTREAM_TIMEOUT_SECONDS)
 
 
 if __name__ == "__main__":

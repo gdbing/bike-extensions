@@ -17,7 +17,7 @@ import subprocess
 import threading
 import time
 import uuid
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Optional
 
@@ -32,6 +32,15 @@ api_key_cache = {}
 
 CONFIG_PATH = Path(__file__).resolve().parent.parent / "config.json"
 SUPPORTED_PROVIDERS = {"anthropic", "openai", "openai-codex", "openrouter"}
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost"}
+MAX_REQUEST_BODY_BYTES = 1_000_000
+MESSAGE_ROLES = {"assistant", "system", "user"}
+
+
+class RequestError(Exception):
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
 
 
 def load_config() -> dict:
@@ -99,6 +108,8 @@ def validate_config(config: dict) -> None:
     else:
         if not _is_non_empty_string(server_config.get("host")):
             errors.append("server.host must be a non-empty string")
+        elif server_config.get("host").lower() not in LOOPBACK_HOSTS:
+            errors.append("server.host must be a loopback host (127.0.0.1 or localhost)")
         protocol = server_config.get("protocol")
         if not _is_non_empty_string(protocol):
             errors.append("server.protocol must be a non-empty string")
@@ -235,6 +246,70 @@ def get_request_api_key(body: dict) -> Optional[str]:
     return key.strip()
 
 
+def normalize_chat_request(body: dict) -> dict:
+    raw_messages = body.get("messages")
+    if not isinstance(raw_messages, list):
+        raise RequestError("messages must be an array")
+
+    messages = []
+    for index, raw_message in enumerate(raw_messages):
+        if not isinstance(raw_message, dict):
+            raise RequestError(f"messages[{index}] must be an object")
+
+        role = raw_message.get("role", "assistant")
+        content = raw_message.get("content", "")
+        if not isinstance(role, str) or role not in MESSAGE_ROLES:
+            raise RequestError(
+                f"messages[{index}].role must be assistant, system, or user"
+            )
+        if not isinstance(content, str):
+            raise RequestError(f"messages[{index}].content must be a string")
+        if content.strip():
+            messages.append({"role": role, "content": content})
+
+    if not messages:
+        raise RequestError("No non-empty messages provided.")
+
+    model = body.get("model", DEFAULT_MODEL)
+    if not _is_non_empty_string(model):
+        raise RequestError("model must be a non-empty string")
+
+    max_tokens = body.get("maxTokens", DEFAULT_MAX_TOKENS)
+    if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens <= 0:
+        raise RequestError("maxTokens must be a positive integer")
+
+    temperature = body.get("temperature")
+    if temperature is not None and not _is_number(temperature):
+        raise RequestError("temperature must be a number")
+
+    reasoning_effort = body.get("reasoningEffort", "none")
+    if not isinstance(reasoning_effort, str):
+        raise RequestError("reasoningEffort must be a string")
+
+    provider_name = body.get("provider")
+    if provider_name is not None and not _is_non_empty_string(provider_name):
+        raise RequestError("provider must be a non-empty string")
+
+    prompt_caching = body.get("anthropicPromptCaching", False)
+    if not isinstance(prompt_caching, bool):
+        raise RequestError("anthropicPromptCaching must be a boolean")
+
+    api_key = body.get("apiKey")
+    if api_key is not None and not isinstance(api_key, str):
+        raise RequestError("apiKey must be a string")
+
+    return {
+        "messages": messages,
+        "model": model.strip(),
+        "max_tokens": max_tokens,
+        "temperature": float(temperature) if temperature is not None else None,
+        "reasoning_effort": reasoning_effort.lower(),
+        "provider_name": provider_name.strip() if provider_name is not None else None,
+        "anthropic_prompt_caching": prompt_caching,
+        "api_key": get_request_api_key(body),
+    }
+
+
 def get_provider_for_model(model: str) -> str:
     """Determine the provider based on the configured model registry."""
     model_lower = model.lower()
@@ -256,61 +331,53 @@ class ProxyHandler(BaseHTTPRequestHandler):
         print(f"[Server] {args[0]}")
 
     def send_json(self, data, status=200):
+        encoded = json.dumps(data).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Content-Length", str(len(encoded)))
         self.end_headers()
-        self.wfile.write(json.dumps(data).encode())
+        self.wfile.write(encoded)
 
-    def do_OPTIONS(self):
-        self.send_response(200)
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
-        self.end_headers()
+    def read_json_object(self) -> dict:
+        if self.headers.get_content_type() != "application/json":
+            raise RequestError("Content-Type must be application/json", 415)
+
+        raw_content_length = self.headers.get("Content-Length")
+        if raw_content_length is None:
+            raise RequestError("Content-Length is required", 411)
+        try:
+            content_length = int(raw_content_length)
+        except ValueError as error:
+            raise RequestError("Content-Length must be an integer") from error
+        if content_length <= 0:
+            raise RequestError("Request body must not be empty")
+        if content_length > MAX_REQUEST_BODY_BYTES:
+            raise RequestError("Request body is too large", 413)
+
+        try:
+            body = json.loads(self.rfile.read(content_length))
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise RequestError("Request body must be valid JSON") from error
+        if not isinstance(body, dict):
+            raise RequestError("Request body must be a JSON object")
+        return body
 
     def do_POST(self):
         if self.path == "/chat":
-            content_length = int(self.headers.get("Content-Length", 0))
-            body = json.loads(self.rfile.read(content_length))
-
-            raw_messages = body.get("messages", [])
-            messages = []
-            for msg in raw_messages:
-                content = (msg.get("content") or "") if isinstance(msg, dict) else ""
-                if not content.strip():
-                    continue
-                message = {
-                    "role": msg.get("role", "assistant"),
-                    "content": content
-                }
-                messages.append(message)
-
-            if not messages:
-                self.send_json({"error": "No non-empty messages provided."}, 400)
+            try:
+                request = normalize_chat_request(self.read_json_object())
+            except RequestError as error:
+                self.send_json({"error": str(error)}, error.status)
                 return
 
-            model = body.get("model") or DEFAULT_MODEL
-            max_tokens = body.get("maxTokens", DEFAULT_MAX_TOKENS)
-            try:
-                max_tokens = int(max_tokens)
-            except (TypeError, ValueError):
-                max_tokens = DEFAULT_MAX_TOKENS
-
-            temperature = body.get("temperature")
-            try:
-                temperature = float(temperature) if temperature is not None else None
-            except (TypeError, ValueError):
-                temperature = None
-
-            reasoning_effort = body.get("reasoningEffort")
-            if isinstance(reasoning_effort, str):
-                reasoning_effort = reasoning_effort.lower()
-            else:
-                reasoning_effort = "none"
+            messages = request["messages"]
+            model = request["model"]
+            max_tokens = request["max_tokens"]
+            temperature = request["temperature"]
+            reasoning_effort = request["reasoning_effort"]
 
             # Determine provider and get API key
-            provider_name = body.get("provider") or get_provider_for_model(model)
+            provider_name = request["provider_name"] or get_provider_for_model(model)
             provider = select_provider(provider_name)
             if not provider:
                 self.send_json({"error": f"No provider registered for {provider_name}"}, 400)
@@ -318,10 +385,10 @@ class ProxyHandler(BaseHTTPRequestHandler):
 
             anthropic_prompt_caching = (
                 provider.name == "anthropic"
-                and body.get("anthropicPromptCaching") is True
+                and request["anthropic_prompt_caching"] is True
             )
 
-            api_key = get_request_api_key(body)
+            api_key = request["api_key"]
             if not api_key and provider.requires_api_key:
                 api_key = get_api_key(provider.name)
 
@@ -428,7 +495,7 @@ if __name__ == "__main__":
     cleanup_thread = threading.Thread(target=cleanup_sessions, daemon=True)
     cleanup_thread.start()
 
-    server = HTTPServer((HOST, PORT), ProxyHandler)
+    server = ThreadingHTTPServer((HOST, PORT), ProxyHandler)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
