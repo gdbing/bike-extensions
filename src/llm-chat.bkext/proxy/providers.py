@@ -1,137 +1,159 @@
-import base64
 import json
-import os
+import queue
+import subprocess
+import tempfile
+import threading
 import time
-from typing import Dict, Iterator, List, Optional, Tuple, Union
+from collections import deque
+from typing import Deque, Dict, Iterator, List, Optional, Union
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 
 Message = Dict[str, Union[str, List[Dict[str, object]], Dict[str, object]]]
 
-CODEX_REFRESH_URL = "https://auth.openai.com/oauth/token"
-CODEX_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
-CODEX_BASE_URL = "https://chatgpt.com/backend-api/codex"
-CODEX_REFRESH_SKEW_SECONDS = 30
 UPSTREAM_TIMEOUT_SECONDS = 120
-
-
-class BorrowCodexKeyError(Exception):
-    pass
+CODEX_APP_SERVER_TIMEOUT_SECONDS = 300
 
 
 class StreamProtocolError(Exception):
     pass
 
 
-def borrow_codex_key() -> Tuple[str, Optional[str]]:
-    auth_path = _codex_auth_path()
-    data = _read_codex_auth(auth_path)
-    tokens = data.get("tokens")
-    if not isinstance(tokens, dict) or not tokens.get("access_token"):
-        raise BorrowCodexKeyError("No ChatGPT tokens found in Codex auth.json. Run `codex login` first.")
-
-    access_token = tokens["access_token"]
-    if not isinstance(access_token, str):
-        raise BorrowCodexKeyError("Codex access token is not a string. Run `codex login` to re-authenticate.")
-    account_id = tokens.get("account_id")
-    expires_at = _jwt_exp(access_token)
-    if expires_at is not None and time.time() < (expires_at - CODEX_REFRESH_SKEW_SECONDS):
-        return access_token, account_id if isinstance(account_id, str) else None
-
-    refresh_token = tokens.get("refresh_token")
-    if not isinstance(refresh_token, str) or not refresh_token:
-        raise BorrowCodexKeyError("No Codex refresh token available. Run `codex login` to re-authenticate.")
-
-    new_tokens = _refresh_codex_token(refresh_token)
-    access_token = new_tokens.get("access_token")
-    if not isinstance(access_token, str) or not access_token:
-        raise BorrowCodexKeyError("Codex token refresh did not return an access token.")
-
-    tokens["access_token"] = access_token
-    if isinstance(new_tokens.get("id_token"), str):
-        tokens["id_token"] = new_tokens["id_token"]
-    if isinstance(new_tokens.get("refresh_token"), str):
-        tokens["refresh_token"] = new_tokens["refresh_token"]
-    data["tokens"] = tokens
-    data["last_refresh"] = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())
-    _write_codex_auth(auth_path, data)
-
-    account_id = tokens.get("account_id")
-    return access_token, account_id if isinstance(account_id, str) else None
+class CodexAppServerError(Exception):
+    pass
 
 
-def _codex_auth_path() -> str:
-    codex_home = os.environ.get("CODEX_HOME", os.path.expanduser("~/.codex"))
-    path = os.path.join(codex_home, "auth.json")
-    if not os.path.exists(path):
-        raise BorrowCodexKeyError(f"Codex auth file not found at {path}. Run `codex login` first.")
-    return path
+class CodexAppServerClient:
+    """Small stdio JSON-RPC client for the supported `codex app-server` API."""
 
-
-def _read_codex_auth(path: str) -> Dict[str, object]:
-    with open(path, encoding="utf-8") as handle:
-        data = json.load(handle)
-    tokens = data.get("tokens")
-    has_chatgpt_tokens = (
-        isinstance(tokens, dict)
-        and isinstance(tokens.get("access_token"), str)
-        and isinstance(tokens.get("refresh_token"), str)
-    )
-    auth_mode = data.get("auth_mode")
-    if auth_mode not in (None, "chatgpt") or (auth_mode is None and not has_chatgpt_tokens):
-        raise BorrowCodexKeyError(
-            f"Expected Codex ChatGPT OAuth tokens, got auth_mode '{auth_mode}'. "
-            "Run `codex login` with a ChatGPT account."
-        )
-    return data
-
-
-def _write_codex_auth(path: str, data: Dict[str, object]) -> None:
-    tmp_path = path + ".tmp"
-    with open(tmp_path, "w", encoding="utf-8") as handle:
-        json.dump(data, handle, indent=2)
-    os.replace(tmp_path, path)
-    os.chmod(path, 0o600)
-
-
-def _jwt_exp(token: str) -> Optional[int]:
-    try:
-        payload = token.split(".")[1]
-        payload += "=" * ((4 - len(payload) % 4) % 4)
-        decoded = json.loads(base64.urlsafe_b64decode(payload))
-        exp = decoded.get("exp")
-        return exp if isinstance(exp, int) else None
-    except Exception:
-        return None
-
-
-def _refresh_codex_token(refresh_token: str) -> Dict[str, object]:
-    body = json.dumps({
-        "client_id": CODEX_CLIENT_ID,
-        "grant_type": "refresh_token",
-        "refresh_token": refresh_token,
-    }).encode()
-    req = Request(
-        CODEX_REFRESH_URL,
-        data=body,
-        headers={"Content-Type": "application/json"},
-    )
-    try:
-        with urlopen(req, timeout=UPSTREAM_TIMEOUT_SECONDS) as response:
-            return json.loads(response.read())
-    except HTTPError as e:
-        error_body = e.read().decode("utf-8", errors="replace")
+    def __init__(self) -> None:
         try:
-            error_data = json.loads(error_body)
-            error_code = error_data.get("error")
-        except json.JSONDecodeError:
-            error_code = None
-        if error_code in ("refresh_token_expired", "refresh_token_reused", "refresh_token_invalidated"):
-            raise BorrowCodexKeyError(
-                f"Codex refresh token is no longer valid ({error_code}). Run `codex login` to re-authenticate."
-            ) from None
-        raise BorrowCodexKeyError(f"Codex token refresh failed (HTTP {e.code}): {error_body}") from None
+            self.process = subprocess.Popen(
+                ["codex", "app-server", "--stdio"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+            )
+        except FileNotFoundError as error:
+            raise CodexAppServerError(
+                "Codex CLI was not found. Install Codex, then run `codex login` with your ChatGPT account."
+            ) from error
+
+        if self.process.stdin is None or self.process.stdout is None or self.process.stderr is None:
+            self.close()
+            raise CodexAppServerError("Could not open stdio pipes for `codex app-server`.")
+
+        self._messages: queue.Queue[Optional[str]] = queue.Queue()
+        self._pending: Deque[Dict[str, object]] = deque()
+        self._stderr: Deque[str] = deque(maxlen=20)
+        self._next_id = 1
+        threading.Thread(target=self._read_stdout, daemon=True).start()
+        threading.Thread(target=self._read_stderr, daemon=True).start()
+
+    def _read_stdout(self) -> None:
+        assert self.process.stdout is not None
+        for line in self.process.stdout:
+            self._messages.put(line)
+        self._messages.put(None)
+
+    def _read_stderr(self) -> None:
+        assert self.process.stderr is not None
+        for line in self.process.stderr:
+            self._stderr.append(line.rstrip())
+
+    def send(self, message: Dict[str, object]) -> None:
+        if self.process.poll() is not None:
+            raise CodexAppServerError(self._exit_message())
+        assert self.process.stdin is not None
+        try:
+            self.process.stdin.write(json.dumps(message) + "\n")
+            self.process.stdin.flush()
+        except (BrokenPipeError, OSError) as error:
+            raise CodexAppServerError(self._exit_message()) from error
+
+    def notify(self, method: str, params: Optional[Dict[str, object]] = None) -> None:
+        self.send({"method": method, "params": params or {}})
+
+    def request(
+        self,
+        method: str,
+        params: Optional[Dict[str, object]] = None,
+        timeout: int = UPSTREAM_TIMEOUT_SECONDS,
+    ) -> Dict[str, object]:
+        request_id = self._next_id
+        self._next_id += 1
+        self.send({"method": method, "id": request_id, "params": params or {}})
+        deadline = time.monotonic() + timeout
+
+        while True:
+            message = self._read_transport_message(max(0.01, deadline - time.monotonic()))
+            if message.get("id") != request_id or "method" in message:
+                self._pending.append(message)
+                continue
+            if "error" in message:
+                raise CodexAppServerError(self._rpc_error(method, message["error"]))
+            result = message.get("result", {})
+            if not isinstance(result, dict):
+                raise CodexAppServerError(f"`{method}` returned a non-object result.")
+            return result
+
+    def read_message(self, timeout: float = CODEX_APP_SERVER_TIMEOUT_SECONDS) -> Dict[str, object]:
+        if self._pending:
+            return self._pending.popleft()
+        return self._read_transport_message(timeout)
+
+    def _read_transport_message(self, timeout: float) -> Dict[str, object]:
+        try:
+            line = self._messages.get(timeout=timeout)
+        except queue.Empty as error:
+            raise CodexAppServerError("Timed out waiting for `codex app-server`.") from error
+        if line is None:
+            raise CodexAppServerError(self._exit_message())
+        try:
+            message = json.loads(line)
+        except json.JSONDecodeError as error:
+            raise CodexAppServerError("`codex app-server` emitted invalid JSON.") from error
+        if not isinstance(message, dict):
+            raise CodexAppServerError("`codex app-server` emitted a non-object message.")
+        return message
+
+    def respond(self, request_id: object, result: Dict[str, object]) -> None:
+        self.send({"id": request_id, "result": result})
+
+    def respond_error(self, request_id: object, code: int, message: str) -> None:
+        self.send({"id": request_id, "error": {"code": code, "message": message}})
+
+    def close(self) -> None:
+        process = getattr(self, "process", None)
+        if process is None or process.poll() is not None:
+            return
+        try:
+            if process.stdin:
+                process.stdin.close()
+            process.terminate()
+            process.wait(timeout=2)
+        except (OSError, subprocess.TimeoutExpired):
+            process.kill()
+            process.wait(timeout=2)
+
+    def _exit_message(self) -> str:
+        detail = "\n".join(self._stderr).strip()
+        message = "`codex app-server` exited unexpectedly. Run `codex login` and try again."
+        return f"{message}\n{detail}" if detail else message
+
+    @staticmethod
+    def _rpc_error(method: str, error: object) -> str:
+        if isinstance(error, dict):
+            message = error.get("message")
+            code = error.get("code")
+            if isinstance(message, str):
+                if code == -32601:
+                    return f"`{method}` is not supported by this Codex CLI. Update Codex and try again."
+                return f"`{method}` failed ({code}): {message}" if code is not None else message
+        return f"`{method}` failed: {error}"
 
 
 def touch_session(sessions, session_id: str, sessions_lock, update_fn=None) -> None:
@@ -608,33 +630,282 @@ class OpenRouterProvider(OpenAIProvider):
     responses_url = "https://openrouter.ai/api/v1/responses"
 
 
-class OpenAICodexProvider(OpenAIProvider):
+class OpenAICodexProvider(Provider):
     name = "openai-codex"
     requires_api_key = False
-    responses_url = f"{CODEX_BASE_URL}/responses"
 
-    def _build_body(
-        self,
-        messages: List[Message],
-        model: str,
-        max_tokens: int,
-        temperature: Optional[float],
-        reasoning_effort: Optional[str],
-    ) -> Dict[str, object]:
-        body = super()._build_body(messages, model, max_tokens, temperature, reasoning_effort)
-        body["store"] = False
-        body.pop("max_output_tokens", None)
-        return body
+    def prepare_messages(self, messages: List[Message]) -> Dict[str, Union[str, List[Message]]]:
+        system_messages = [message for message in messages if message.get("role") == "system"]
+        system_prompt = system_messages[-1].get("content", "").strip() if system_messages else ""
+        conversation = merge_same_role_runs(
+            [message for message in messages if message.get("role") != "system"]
+        )
+        return {"instructions": system_prompt, "conversation": conversation}
 
-    def _headers(self, api_key: Optional[str]) -> Dict[str, str]:
-        access_token, account_id = borrow_codex_key()
-        headers = {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {access_token}",
+    @staticmethod
+    def _history_items(conversation: List[Message]) -> List[Dict[str, object]]:
+        items = []
+        for message in conversation:
+            role = message.get("role")
+            content = message.get("content")
+            if role not in ("user", "assistant") or not isinstance(content, str) or not content:
+                continue
+            content_type = "input_text" if role == "user" else "output_text"
+            items.append({
+                "type": "message",
+                "role": role,
+                "content": [{"type": content_type, "text": content}],
+            })
+        return items
+
+    @staticmethod
+    def _usage_from_event(params: object) -> Optional[Dict[str, int]]:
+        if not isinstance(params, dict):
+            return None
+        token_usage = params.get("tokenUsage")
+        last = token_usage.get("last") if isinstance(token_usage, dict) else None
+        if not isinstance(last, dict):
+            return None
+        mapping = {
+            "inputTokens": "input_tokens",
+            "cachedInputTokens": "cached_input_tokens",
+            "outputTokens": "output_tokens",
+            "reasoningOutputTokens": "reasoning_output_tokens",
+            "totalTokens": "total_tokens",
         }
-        if account_id:
-            headers["ChatGPT-Account-ID"] = account_id
-        return headers
+        return {
+            target: value
+            for source, target in mapping.items()
+            if isinstance((value := last.get(source)), int)
+        }
+
+    @staticmethod
+    def _turn_error(params: object) -> str:
+        if not isinstance(params, dict):
+            return "Codex turn failed"
+        turn = params.get("turn")
+        error = turn.get("error") if isinstance(turn, dict) else None
+        message = error.get("message") if isinstance(error, dict) else None
+        return message if isinstance(message, str) and message else "Codex turn failed"
+
+    @staticmethod
+    def _decline_server_request(client: CodexAppServerClient, message: Dict[str, object]) -> None:
+        method = message.get("method")
+        request_id = message.get("id")
+        if request_id is None or not isinstance(method, str):
+            return
+        if method in ("item/commandExecution/requestApproval", "item/fileChange/requestApproval"):
+            client.respond(request_id, {"decision": "decline"})
+        elif method in ("execCommandApproval", "applyPatchApproval"):
+            client.respond(request_id, {"decision": "abort"})
+        elif method == "item/permissions/requestApproval":
+            client.respond(request_id, {"permissions": {}})
+        elif method == "item/tool/requestUserInput":
+            client.respond(request_id, {"answers": {}})
+        elif method == "mcpServer/elicitation/request":
+            client.respond(request_id, {"action": "decline", "content": None})
+        elif method == "item/tool/call":
+            client.respond(request_id, {"contentItems": [], "success": False})
+        else:
+            client.respond_error(request_id, -32601, f"Unsupported server request: {method}")
+
+    @staticmethod
+    def _ensure_model_available(client: CodexAppServerClient, model: str) -> None:
+        cursor: Optional[str] = None
+        available: List[str] = []
+        while True:
+            params: Dict[str, object] = {"limit": 100, "includeHidden": True}
+            if cursor:
+                params["cursor"] = cursor
+            result = client.request("model/list", params)
+            data = result.get("data")
+            if isinstance(data, list):
+                for entry in data:
+                    if not isinstance(entry, dict):
+                        continue
+                    for key in ("id", "model"):
+                        value = entry.get(key)
+                        if isinstance(value, str):
+                            available.append(value)
+            if model in available:
+                return
+            next_cursor = result.get("nextCursor")
+            if not isinstance(next_cursor, str) or not next_cursor:
+                break
+            cursor = next_cursor
+        raise CodexAppServerError(
+            f"Model '{model}' is not available to the signed-in Codex account. "
+            "Run `codex` to inspect available models."
+        )
+
+    def stream(
+        self,
+        session_id: str,
+        messages: List[Message],
+        _api_key: Optional[str],
+        model: str,
+        _max_tokens: int,
+        _temperature: Optional[float],
+        reasoning_effort: Optional[str],
+        _anthropic_prompt_caching: bool,
+        sessions,
+        sessions_lock,
+    ) -> None:
+        client: Optional[CodexAppServerClient] = None
+        try:
+            client = CodexAppServerClient()
+            client.request("initialize", {
+                "clientInfo": {
+                    "name": "bike_llm_chat",
+                    "title": "Bike LLM Chat",
+                    "version": "0.1.0",
+                }
+            })
+            client.notify("initialized")
+            self._ensure_model_available(client, model)
+
+            prepared = self.prepare_messages(messages)
+            instructions = prepared["instructions"]
+            conversation = prepared["conversation"]
+            assert isinstance(instructions, str)
+            assert isinstance(conversation, list)
+            if not conversation:
+                raise CodexAppServerError("No conversation messages were provided to Codex.")
+
+            latest = conversation[-1]
+            history = conversation[:-1]
+            latest_role = latest.get("role")
+            latest_content = latest.get("content")
+            if latest_role != "user" or not isinstance(latest_content, str):
+                history = conversation
+                latest_content = "Continue the conversation."
+
+            developer_instructions = instructions
+            if developer_instructions:
+                developer_instructions += "\n\n"
+            developer_instructions += (
+                "Integration constraints: this is a text-only chat. Answer the user's latest message "
+                "directly. Do not run commands, inspect files, modify files, call tools, or request approval."
+            )
+
+            thread_params: Dict[str, object] = {
+                "model": model,
+                "ephemeral": True,
+                "approvalPolicy": "never",
+                "sandbox": "read-only",
+                "cwd": tempfile.gettempdir(),
+                "serviceName": "bike_llm_chat",
+                "developerInstructions": developer_instructions,
+            }
+
+            thread_result = client.request("thread/start", thread_params)
+            thread = thread_result.get("thread")
+            thread_id = thread.get("id") if isinstance(thread, dict) else None
+            if not isinstance(thread_id, str):
+                raise CodexAppServerError("`thread/start` did not return a thread id.")
+
+            history_items = self._history_items(history)
+            if history_items:
+                client.request("thread/inject_items", {
+                    "threadId": thread_id,
+                    "items": history_items,
+                })
+
+            turn_params: Dict[str, object] = {
+                "threadId": thread_id,
+                "input": [{"type": "text", "text": latest_content}],
+                "approvalPolicy": "never",
+                "sandboxPolicy": {"type": "readOnly"},
+            }
+            if reasoning_effort and reasoning_effort != "none":
+                turn_params["effort"] = reasoning_effort
+            turn_result = client.request("turn/start", turn_params)
+            turn = turn_result.get("turn")
+            turn_id = turn.get("id") if isinstance(turn, dict) else None
+            if not isinstance(turn_id, str):
+                raise CodexAppServerError("`turn/start` did not return a turn id.")
+
+            item_phases: Dict[str, Optional[str]] = {}
+            streamed_item_ids = set()
+            pending_error: Optional[str] = None
+            while True:
+                message = client.read_message()
+                method = message.get("method")
+                params = message.get("params")
+
+                if "id" in message and isinstance(method, str):
+                    self._decline_server_request(client, message)
+                    continue
+                if method == "item/started" and isinstance(params, dict):
+                    item = params.get("item")
+                    if isinstance(item, dict) and item.get("type") == "agentMessage":
+                        item_id = item.get("id")
+                        phase = item.get("phase")
+                        if isinstance(item_id, str):
+                            item_phases[item_id] = phase if isinstance(phase, str) else None
+                elif method == "item/agentMessage/delta" and isinstance(params, dict):
+                    if params.get("turnId") != turn_id:
+                        continue
+                    item_id = params.get("itemId")
+                    delta = params.get("delta")
+                    phase = item_phases.get(item_id) if isinstance(item_id, str) else None
+                    if isinstance(delta, str) and delta and phase != "commentary":
+                        streamed_item_ids.add(item_id)
+
+                        def add_chunk(session):
+                            session["chunks"].append(delta)
+
+                        touch_session(sessions, session_id, sessions_lock, add_chunk)
+                elif method == "item/completed" and isinstance(params, dict):
+                    item = params.get("item")
+                    if not isinstance(item, dict) or item.get("type") != "agentMessage":
+                        continue
+                    item_id = item.get("id")
+                    phase = item.get("phase")
+                    if not isinstance(phase, str) and isinstance(item_id, str):
+                        phase = item_phases.get(item_id)
+                    completed_text = item.get("text")
+                    if (
+                        isinstance(item_id, str)
+                        and item_id not in streamed_item_ids
+                        and phase != "commentary"
+                        and isinstance(completed_text, str)
+                        and completed_text
+                    ):
+                        def add_completed_text(session):
+                            session["chunks"].append(completed_text)
+
+                        touch_session(sessions, session_id, sessions_lock, add_completed_text)
+                elif method == "thread/tokenUsage/updated":
+                    usage = self._usage_from_event(params)
+                    if usage:
+                        update_session_usage(sessions, session_id, sessions_lock, usage)
+                elif method == "error" and isinstance(params, dict):
+                    error = params.get("error")
+                    message_text = error.get("message") if isinstance(error, dict) else None
+                    if isinstance(message_text, str) and message_text:
+                        pending_error = message_text
+                elif method == "turn/completed" and isinstance(params, dict):
+                    completed_turn = params.get("turn")
+                    if not isinstance(completed_turn, dict) or completed_turn.get("id") != turn_id:
+                        continue
+                    status = completed_turn.get("status")
+                    if status == "completed":
+                        set_session_value(sessions, session_id, sessions_lock, "done", True)
+                    else:
+                        set_session_error(
+                            sessions,
+                            session_id,
+                            sessions_lock,
+                            pending_error or self._turn_error(params),
+                        )
+                    return
+        except Exception as error:
+            set_session_error(sessions, session_id, sessions_lock, str(error))
+        finally:
+            if client is not None:
+                client.close()
+            set_session_value(sessions, session_id, sessions_lock, "done", True)
 
 
 providers = {

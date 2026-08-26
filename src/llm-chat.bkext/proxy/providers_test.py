@@ -1,17 +1,12 @@
-import json
-import base64
-import tempfile
+import threading
 import unittest
-from unittest.mock import ANY, patch
+from unittest.mock import patch
 
 from providers import (
     AnthropicProvider,
     OpenAICodexProvider,
     OpenAIProvider,
     OpenRouterProvider,
-    UPSTREAM_TIMEOUT_SECONDS,
-    _refresh_codex_token,
-    borrow_codex_key,
     merge_same_role_runs,
 )
 from server import (
@@ -21,20 +16,6 @@ from server import (
     strip_json_comments,
     validate_config,
 )
-
-
-class FakeJsonResponse:
-    def __init__(self, value: dict):
-        self.value = value
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, exc_type, exc_value, traceback):
-        return False
-
-    def read(self) -> bytes:
-        return json.dumps(self.value).encode()
 
 
 class MergeSameRoleRunsTests(unittest.TestCase):
@@ -254,96 +235,235 @@ class OpenRouterProviderTests(unittest.TestCase):
         )
 
 
+class FakeCodexAppServerClient:
+    def __init__(self, events=None, models=None):
+        self.events = list(events or [])
+        self.models = models or ["gpt-5.6-sol"]
+        self.requests = []
+        self.notifications = []
+        self.responses = []
+        self.response_errors = []
+        self.closed = False
+
+    def request(self, method, params=None, timeout=None):
+        self.requests.append((method, params or {}))
+        if method == "initialize":
+            return {}
+        if method == "model/list":
+            return {
+                "data": [{"id": model, "model": model} for model in self.models],
+                "nextCursor": None,
+            }
+        if method == "thread/start":
+            return {"thread": {"id": "thread-1"}}
+        if method == "thread/inject_items":
+            return {}
+        if method == "turn/start":
+            return {"turn": {"id": "turn-1"}}
+        raise AssertionError(f"Unexpected request: {method}")
+
+    def notify(self, method, params=None):
+        self.notifications.append((method, params or {}))
+
+    def read_message(self, timeout=None):
+        if not self.events:
+            raise AssertionError("No fake Codex event available")
+        return self.events.pop(0)
+
+    def respond(self, request_id, result):
+        self.responses.append((request_id, result))
+
+    def respond_error(self, request_id, code, message):
+        self.response_errors.append((request_id, code, message))
+
+    def close(self):
+        self.closed = True
+
+
+def create_codex_session():
+    lock = threading.Lock()
+    sessions = {
+        "test-session": {
+            "chunks": [],
+            "done": False,
+            "error": None,
+            "usage": {},
+            "last_access": 0,
+            "condition": threading.Condition(lock),
+        }
+    }
+    return sessions, lock
+
+
 class OpenAICodexProviderTests(unittest.TestCase):
     def test_does_not_require_api_key(self) -> None:
         provider = OpenAICodexProvider()
 
         self.assertFalse(provider.requires_api_key)
 
-    def test_headers_use_borrowed_codex_token_and_account_id(self) -> None:
+    def test_prepares_last_system_message_and_conversation(self) -> None:
         provider = OpenAICodexProvider()
+        prepared = provider.prepare_messages([
+            {"role": "system", "content": "First"},
+            {"role": "user", "content": "Hello"},
+            {"role": "system", "content": "Second"},
+            {"role": "assistant", "content": "Hi"},
+        ])
 
-        with patch("providers.borrow_codex_key", return_value=("token-123", "account-456")):
-            self.assertEqual(
-                provider._headers(None),
-                {
-                    "Content-Type": "application/json",
-                    "Authorization": "Bearer token-123",
-                    "ChatGPT-Account-ID": "account-456",
+        self.assertEqual(prepared["instructions"], "Second")
+        self.assertEqual(prepared["conversation"], [
+            {"role": "user", "content": "Hello"},
+            {"role": "assistant", "content": "Hi"},
+        ])
+
+    def test_stream_uses_app_server_and_emits_only_final_answer(self) -> None:
+        events = [
+            {
+                "method": "item/started",
+                "params": {"item": {"id": "commentary", "type": "agentMessage", "phase": "commentary"}},
+            },
+            {
+                "method": "item/agentMessage/delta",
+                "params": {"turnId": "turn-1", "itemId": "commentary", "delta": "Working..."},
+            },
+            {
+                "method": "item/started",
+                "params": {"item": {"id": "answer", "type": "agentMessage", "phase": "final_answer"}},
+            },
+            {
+                "method": "item/agentMessage/delta",
+                "params": {"turnId": "turn-1", "itemId": "answer", "delta": "Hello"},
+            },
+            {
+                "method": "thread/tokenUsage/updated",
+                "params": {
+                    "tokenUsage": {
+                        "last": {
+                            "inputTokens": 12,
+                            "cachedInputTokens": 2,
+                            "outputTokens": 5,
+                            "reasoningOutputTokens": 1,
+                            "totalTokens": 17,
+                        }
+                    }
                 },
+            },
+            {"method": "turn/completed", "params": {"turn": {"id": "turn-1", "status": "completed"}}},
+        ]
+        client = FakeCodexAppServerClient(events=events)
+        sessions, lock = create_codex_session()
+
+        with patch("providers.CodexAppServerClient", return_value=client):
+            OpenAICodexProvider().stream(
+                "test-session",
+                [
+                    {"role": "system", "content": "Be concise."},
+                    {"role": "user", "content": "Earlier"},
+                    {"role": "assistant", "content": "Previous answer"},
+                    {"role": "user", "content": "Latest"},
+                ],
+                None,
+                "gpt-5.6-sol",
+                100,
+                0.5,
+                "high",
+                False,
+                sessions,
+                lock,
             )
 
-    def test_body_omits_none_reasoning_effort(self) -> None:
+        session = sessions["test-session"]
+        self.assertEqual(session["chunks"], ["Hello"])
+        self.assertEqual(
+            session["usage"],
+            {
+                "input_tokens": 12,
+                "cached_input_tokens": 2,
+                "output_tokens": 5,
+                "reasoning_output_tokens": 1,
+                "total_tokens": 17,
+            },
+        )
+        self.assertTrue(session["done"])
+        self.assertIsNone(session["error"])
+        self.assertTrue(client.closed)
+        self.assertEqual(client.notifications, [("initialized", {})])
+
+        requests = dict(client.requests)
+        self.assertTrue(requests["thread/start"]["developerInstructions"].startswith("Be concise.\n\n"))
+        self.assertIn("text-only chat", requests["thread/start"]["developerInstructions"])
+        self.assertNotIn("baseInstructions", requests["thread/start"])
+        self.assertTrue(requests["thread/start"]["ephemeral"])
+        self.assertEqual(requests["thread/start"]["approvalPolicy"], "never")
+        self.assertEqual(requests["thread/start"]["sandbox"], "read-only")
+        self.assertTrue(requests["thread/start"]["cwd"])
+        self.assertEqual(
+            requests["thread/inject_items"]["items"],
+            [
+                {
+                    "type": "message",
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": "Earlier"}],
+                },
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": "Previous answer"}],
+                },
+            ],
+        )
+        self.assertEqual(requests["turn/start"]["input"], [{"type": "text", "text": "Latest"}])
+        self.assertEqual(requests["turn/start"]["effort"], "high")
+        self.assertNotIn("maxTokens", requests["turn/start"])
+        self.assertNotIn("temperature", requests["turn/start"])
+
+    def test_declines_server_requests_without_granting_permissions(self) -> None:
+        client = FakeCodexAppServerClient()
         provider = OpenAICodexProvider()
 
-        body = provider._build_body(
-            [{"role": "user", "content": "Hello"}],
-            "gpt-5.5",
-            100,
-            None,
-            "none",
+        provider._decline_server_request(client, {
+            "id": 7,
+            "method": "item/commandExecution/requestApproval",
+        })
+        provider._decline_server_request(client, {
+            "id": 8,
+            "method": "item/permissions/requestApproval",
+        })
+        provider._decline_server_request(client, {
+            "id": 9,
+            "method": "account/chatgptAuthTokens/refresh",
+        })
+
+        self.assertEqual(client.responses, [
+            (7, {"decision": "decline"}),
+            (8, {"permissions": {}}),
+        ])
+        self.assertEqual(
+            client.response_errors,
+            [(9, -32601, "Unsupported server request: account/chatgptAuthTokens/refresh")],
         )
 
-        self.assertNotIn("reasoning", body)
+    def test_unavailable_model_becomes_session_error(self) -> None:
+        client = FakeCodexAppServerClient(models=["gpt-other"])
+        sessions, lock = create_codex_session()
 
-    def test_body_disables_store_for_codex_backend(self) -> None:
-        provider = OpenAICodexProvider()
+        with patch("providers.CodexAppServerClient", return_value=client):
+            OpenAICodexProvider().stream(
+                "test-session",
+                [{"role": "user", "content": "Hello"}],
+                None,
+                "gpt-missing",
+                100,
+                None,
+                "none",
+                False,
+                sessions,
+                lock,
+            )
 
-        body = provider._build_body(
-            [{"role": "user", "content": "Hello"}],
-            "gpt-5.5",
-            100,
-            None,
-            "none",
-        )
-
-        self.assertEqual(body["store"], False)
-
-    def test_body_omits_max_output_tokens_for_codex_backend(self) -> None:
-        provider = OpenAICodexProvider()
-
-        body = provider._build_body(
-            [{"role": "user", "content": "Hello"}],
-            "gpt-5.5",
-            100,
-            None,
-            "none",
-        )
-
-        self.assertNotIn("max_output_tokens", body)
-
-    def test_borrows_current_codex_auth_schema_without_auth_mode(self) -> None:
-        payload = base64.urlsafe_b64encode(json.dumps({"exp": 4102444800}).encode()).decode().rstrip("=")
-        access_token = f"header.{payload}.signature"
-        with tempfile.TemporaryDirectory() as codex_home:
-            with open(f"{codex_home}/auth.json", "w", encoding="utf-8") as handle:
-                json.dump(
-                    {
-                        "tokens": {
-                            "access_token": access_token,
-                            "refresh_token": "refresh-token",
-                            "id_token": "id-token",
-                            "account_id": "account-id",
-                        }
-                    },
-                    handle,
-                )
-
-            with patch.dict("os.environ", {"CODEX_HOME": codex_home}):
-                borrowed_access_token, account_id = borrow_codex_key()
-
-        self.assertEqual(borrowed_access_token, access_token)
-        self.assertEqual(account_id, "account-id")
-
-    def test_refresh_request_has_bounded_timeout(self) -> None:
-        with patch(
-            "providers.urlopen",
-            return_value=FakeJsonResponse({"access_token": "new-token"}),
-        ) as mocked_urlopen:
-            result = _refresh_codex_token("refresh-token")
-
-        self.assertEqual(result, {"access_token": "new-token"})
-        mocked_urlopen.assert_called_once_with(ANY, timeout=UPSTREAM_TIMEOUT_SECONDS)
+        self.assertTrue(sessions["test-session"]["done"])
+        self.assertIn("not available", sessions["test-session"]["error"])
+        self.assertTrue(client.closed)
 
 
 if __name__ == "__main__":

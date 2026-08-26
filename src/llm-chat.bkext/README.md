@@ -4,9 +4,17 @@ Chat with LLM models directly in your Bike outlines.
 
 ## Setup
 
-### 1. Set your API key
+### 1. Configure provider authentication
 
-The extension can store provider keys in Bike's macOS Keychain namespace:
+For the `openai-codex` provider, install the Codex CLI and sign in with the ChatGPT account whose subscription you want to use:
+
+```bash
+codex login
+```
+
+The local proxy starts [`codex app-server`](https://learn.chatgpt.com/docs/app-server) for each request. The Codex CLI owns authentication and token refresh; LLM Chat does not read `~/.codex/auth.json` or call ChatGPT's internal backend routes. No API key is required for models configured with `"provider": "openai-codex"`.
+
+For API-key providers, the extension can store keys in Bike's macOS Keychain namespace:
 
 1. Open **Bike > Settings > Extensions > LLM Chat**.
 2. Paste a provider key into its password field.
@@ -75,7 +83,7 @@ python3 server.py
 
 Bike Settings exposes user preferences for:
 - default model
-- max tokens
+- max tokens (API-key providers; Codex app-server does not expose a per-turn output-token limit)
 - default system message
 - provider API keys, stored in Bike's macOS Keychain namespace
 - whether errors are inserted into the outline
@@ -173,7 +181,7 @@ After pressing `Shift+Cmd+L`, a model-named block will be added with the respons
 ### Outline Config Markers
 
 - `<model>`: first non-empty line under the marker is matched (case-insensitive) against the ordered `models` list in `config.json`. The first match wins; unknown models raise errors. The provider is selected automatically from the matched model (or constrained by `<config>` `provider` if set).
-- `<config>`: conversation marker with `key: value` lines (simple scalars). Allowed keys: `model` (exact string), `provider` (from the configured `models` list), `maxTokens` (positive number), `temperature` (0–2), `reasoningEffort` (`none`/`low`/`medium`/`high` for OpenAI). Unknown keys or invalid values raise errors.
+- `<config>`: conversation marker with `key: value` lines (simple scalars). Allowed keys: `model` (exact string), `provider` (from the configured `models` list), `maxTokens` (positive number), `temperature` (0–2), `reasoningEffort` (`none`/`low`/`medium`/`high` for OpenAI). `maxTokens` and `temperature` apply to API-key providers; Codex app-server does not expose either as a per-turn setting. Unknown keys or invalid values raise errors.
 - Multiple markers are merged in document order; later values win. Markers after the cursor row are ignored.
 - Fuzzy model matching: `<model>` also supports substring matching (e.g., `sonnet` matches `claude-sonnet-4-5`) and in-order token matching (e.g., `sonnet 4.5` matches `claude-sonnet-4-5`).
 
@@ -191,16 +199,18 @@ After pressing `Shift+Cmd+L`, a model-named block will be added with the respons
 
 ```
 ┌─────────────┐      ┌─────────────┐      ┌─────────────┐
-│    Bike     │ poll │   Python    │stream│  Provider   │
-│  Extension  │<────>│   Server    │<────>│    API      │
+│    Bike     │ poll │   Python    │stream│ Provider API│
+│  Extension  │<────>│   Server    │<────>│  or Codex   │
 └─────────────┘      └─────────────┘      └─────────────┘
                      localhost:3033
 ```
 
 The extension parses the document and sends messages to the server. The server:
-- Manages API keys (via `llm` CLI or environment variables)
+- Manages API keys for API-key providers (via `llm` CLI or environment variables)
 - Handles provider-specific logic (system message handling, etc.)
 - Streams responses back to the extension
+
+For `openai-codex`, the server uses the official `codex app-server` stdio JSON-RPC interface. It initializes a connection, validates the configured model with `model/list`, starts an ephemeral read-only thread, injects prior outline messages, starts a turn, and forwards final-answer deltas. Codex authentication and subscription access remain owned by the installed CLI.
 
 The server is intentionally local-only: its configured host must be `127.0.0.1` or `localhost`, and it does not enable browser CORS. It is designed for Bike on the same machine, not as a network service.
 
