@@ -236,3 +236,26 @@ test('streamResponseToOutline nests rows based on indentation', async () => {
   assert.equal(grandchild.type, 'unordered')
   assert.equal(grandchild.text.string, 'Grandchild')
 })
+
+test('streamResponseToOutline nests reasoning before the final answer', async () => {
+  const userRow = createRow('<user>')
+  const outline = new FakeOutline([userRow])
+
+  await streamResponseToOutline(
+    outline as any,
+    userRow as any,
+    makeTokenStream('<reasoning>\n\tCheck one\n\tCheck two\nFinal answer'),
+    '<gpt-5.6-sol>'
+  )
+
+  const assistantRow = outline.root.children[1]
+  assert.equal(assistantRow.text.string, '<gpt-5.6-sol>')
+  assert.deepEqual(
+    assistantRow.children.map(row => row.text.string),
+    ['<reasoning>', 'Final answer']
+  )
+  assert.deepEqual(
+    assistantRow.children[0].children.map(row => row.text.string),
+    ['Check one', 'Check two']
+  )
+})

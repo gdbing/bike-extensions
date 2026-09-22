@@ -213,6 +213,68 @@ def set_session_error(sessions, session_id: str, sessions_lock, message: str) ->
     touch_session(sessions, session_id, sessions_lock, update)
 
 
+class OutlineResponseWriter:
+    """Write provider output in the row-oriented format consumed by Bike."""
+
+    def __init__(self, sessions, session_id: str, sessions_lock) -> None:
+        self.sessions = sessions
+        self.session_id = session_id
+        self.sessions_lock = sessions_lock
+        self.reasoning_open = False
+        self.reasoning_line_start = True
+        self.has_output = False
+        self.output_ends_newline = False
+
+    def _append(self, text: str) -> None:
+        if not text:
+            return
+
+        def add_chunk(session):
+            session["chunks"].append(text)
+
+        touch_session(
+            self.sessions,
+            self.session_id,
+            self.sessions_lock,
+            add_chunk,
+        )
+        self.has_output = True
+        self.output_ends_newline = text.endswith("\n")
+
+    def add_reasoning(self, text: str) -> None:
+        if not text:
+            return
+        if not self.reasoning_open:
+            prefix = "" if not self.has_output or self.output_ends_newline else "\n"
+            self._append(prefix + "<reasoning>\n")
+            self.reasoning_open = True
+            self.reasoning_line_start = True
+
+        formatted = ""
+        for character in text:
+            if self.reasoning_line_start:
+                formatted += "\t"
+                self.reasoning_line_start = False
+            formatted += character
+            if character == "\n":
+                self.reasoning_line_start = True
+        self._append(formatted)
+
+    def start_reasoning_part(self) -> None:
+        if self.reasoning_open and not self.reasoning_line_start:
+            self._append("\n")
+            self.reasoning_line_start = True
+
+    def add_answer(self, text: str) -> None:
+        if not text:
+            return
+        if self.reasoning_open:
+            if not self.reasoning_line_start:
+                self._append("\n")
+            self.reasoning_open = False
+        self._append(text)
+
+
 def iter_sse_events(response) -> Iterator[Optional[Dict[str, object]]]:
     data_lines: List[str] = []
 
@@ -410,6 +472,7 @@ class AnthropicProvider(Provider):
             budget = max(1024, min(max_tokens - 1, int(max_tokens * fractions[reasoning_effort])))
             body["thinking"] = {"type": "enabled", "budget_tokens": budget}
         if body.get("thinking", {}).get("type") in ("enabled", "adaptive"):
+            body["thinking"]["display"] = "summarized"
             body.pop("temperature", None)
         return body
 
@@ -434,6 +497,7 @@ class AnthropicProvider(Provider):
             anthropic_prompt_caching,
             reasoning_effort or "none",
         )
+        writer = OutlineResponseWriter(sessions, session_id, sessions_lock)
 
         req = Request(
             "https://api.anthropic.com/v1/messages",
@@ -464,15 +528,15 @@ class AnthropicProvider(Provider):
                             )
                     elif event_type == "content_block_delta":
                         delta = event.get("delta")
-                        if isinstance(delta, dict) and delta.get("type") == "text_delta":
-                            text = delta.get("text")
+                        if isinstance(delta, dict) and delta.get("type") in ("text_delta", "thinking_delta"):
+                            key = "thinking" if delta.get("type") == "thinking_delta" else "text"
+                            text = delta.get(key)
                             if not isinstance(text, str):
-                                raise StreamProtocolError("Anthropic text delta must be a string")
-                            if text:
-                                def add_chunk(session):
-                                    session["chunks"].append(text)
-
-                                touch_session(sessions, session_id, sessions_lock, add_chunk)
+                                raise StreamProtocolError(f"Anthropic {key} delta must be a string")
+                            if delta.get("type") == "thinking_delta":
+                                writer.add_reasoning(text)
+                            else:
+                                writer.add_answer(text)
                     elif event_type == "message_delta":
                         update_session_usage(
                             sessions,
@@ -556,6 +620,7 @@ class OpenAIProvider(Provider):
             resolved_effort = ranked_effort(reasoning_effort, supported)
             body["reasoning"] = {"effort": resolved_effort}
             if resolved_effort != "none":
+                body["reasoning"]["summary"] = "auto"
                 body.pop("temperature", None)
         if instructions:
             body["instructions"] = instructions
@@ -596,6 +661,8 @@ class OpenAIProvider(Provider):
                 headers=self._headers(api_key),
             )
             with urlopen(req, timeout=UPSTREAM_TIMEOUT_SECONDS) as response:
+                writer = OutlineResponseWriter(sessions, session_id, sessions_lock)
+                streamed_reasoning_item_ids = set()
                 for event in iter_sse_events(response):
                     if event is None:
                         set_session_value(sessions, session_id, sessions_lock, "done", True)
@@ -609,11 +676,49 @@ class OpenAIProvider(Provider):
                         text = event.get("delta")
                         if not isinstance(text, str):
                             raise StreamProtocolError("Response text delta must be a string")
-                        if text:
-                            def add_chunk(session):
-                                session["chunks"].append(text)
-
-                            touch_session(sessions, session_id, sessions_lock, add_chunk)
+                        writer.add_answer(text)
+                    elif event_type in (
+                        "response.reasoning_summary_text.delta",
+                        "response.reasoning_text.delta",
+                        "response.reasoning.delta",
+                    ):
+                        text = event.get("delta")
+                        if not isinstance(text, str):
+                            raise StreamProtocolError("Response reasoning delta must be a string")
+                        item_id = event.get("item_id")
+                        streamed_reasoning_item_ids.add(item_id if isinstance(item_id, str) else "*")
+                        writer.add_reasoning(text)
+                    elif event_type == "response.reasoning_summary_part.added":
+                        writer.start_reasoning_part()
+                    elif event_type in (
+                        "response.reasoning_summary_text.done",
+                        "response.reasoning_text.done",
+                        "response.reasoning.done",
+                    ):
+                        item_id = event.get("item_id")
+                        item_key = item_id if isinstance(item_id, str) else None
+                        if "*" not in streamed_reasoning_item_ids and item_key not in streamed_reasoning_item_ids:
+                            text = event.get("text") or event.get("reasoning")
+                            if isinstance(text, str):
+                                writer.add_reasoning(text)
+                    elif event_type == "response.output_item.done":
+                        item = event.get("item")
+                        if isinstance(item, dict) and item.get("type") == "reasoning":
+                            item_id = item.get("id")
+                            item_key = item_id if isinstance(item_id, str) else None
+                            if "*" in streamed_reasoning_item_ids or item_key in streamed_reasoning_item_ids:
+                                continue
+                            parts = []
+                            for key in ("summary", "content"):
+                                values = item.get(key)
+                                if not isinstance(values, list):
+                                    continue
+                                for value in values:
+                                    text = value.get("text") if isinstance(value, dict) else value
+                                    if isinstance(text, str) and text:
+                                        parts.append(text)
+                            if parts:
+                                writer.add_reasoning("\n".join(parts))
                     elif event_type in ("error", "response.error", "response.failed"):
                         set_session_error(
                             sessions,
@@ -752,6 +857,9 @@ class OpenRouterProvider(OpenAIProvider):
                 body["reasoning"] = {
                     "effort": ranked_effort(reasoning_effort, levels) if levels else reasoning_effort
                 }
+        reasoning_config = body.get("reasoning")
+        if isinstance(reasoning_config, dict) and reasoning_config.get("enabled") is not False:
+            reasoning_config["summary"] = "auto"
         return body
 
 
@@ -951,6 +1059,8 @@ class OpenAICodexProvider(Provider):
                 if not supported:
                     supported = ["low", "medium", "high", "xhigh"] if model == "gpt-6-astra" else ["none", "low", "medium", "high", "xhigh"]
                 turn_params["effort"] = ranked_effort(reasoning_effort, supported)
+                if turn_params["effort"] != "none":
+                    turn_params["summary"] = "auto"
             turn_result = client.request("turn/start", turn_params)
             turn = turn_result.get("turn")
             turn_id = turn.get("id") if isinstance(turn, dict) else None
@@ -959,6 +1069,8 @@ class OpenAICodexProvider(Provider):
 
             item_phases: Dict[str, Optional[str]] = {}
             streamed_item_ids = set()
+            streamed_reasoning_item_ids = set()
+            writer = OutlineResponseWriter(sessions, session_id, sessions_lock)
             pending_error: Optional[str] = None
             while True:
                 message = client.read_message()
@@ -981,16 +1093,45 @@ class OpenAICodexProvider(Provider):
                     item_id = params.get("itemId")
                     delta = params.get("delta")
                     phase = item_phases.get(item_id) if isinstance(item_id, str) else None
-                    if isinstance(delta, str) and delta and phase != "commentary":
+                    if isinstance(delta, str) and delta:
                         streamed_item_ids.add(item_id)
-
-                        def add_chunk(session):
-                            session["chunks"].append(delta)
-
-                        touch_session(sessions, session_id, sessions_lock, add_chunk)
+                        if phase == "commentary":
+                            writer.add_reasoning(delta)
+                        else:
+                            writer.add_answer(delta)
+                elif method in (
+                    "item/reasoning/summaryTextDelta",
+                    "item/reasoning/textDelta",
+                ) and isinstance(params, dict):
+                    if params.get("turnId") != turn_id:
+                        continue
+                    item_id = params.get("itemId")
+                    delta = params.get("delta")
+                    if isinstance(item_id, str) and isinstance(delta, str) and delta:
+                        streamed_reasoning_item_ids.add(item_id)
+                        writer.add_reasoning(delta)
+                elif method == "item/reasoning/summaryPartAdded" and isinstance(params, dict):
+                    if params.get("turnId") == turn_id:
+                        writer.start_reasoning_part()
                 elif method == "item/completed" and isinstance(params, dict):
                     item = params.get("item")
-                    if not isinstance(item, dict) or item.get("type") != "agentMessage":
+                    if not isinstance(item, dict):
+                        continue
+                    if item.get("type") == "reasoning":
+                        item_id = item.get("id")
+                        if isinstance(item_id, str) and item_id in streamed_reasoning_item_ids:
+                            continue
+                        summary = item.get("summary")
+                        parts = []
+                        if isinstance(summary, list):
+                            for part in summary:
+                                text = part.get("text") if isinstance(part, dict) else part
+                                if isinstance(text, str) and text:
+                                    parts.append(text)
+                        if parts:
+                            writer.add_reasoning("\n".join(parts))
+                        continue
+                    if item.get("type") != "agentMessage":
                         continue
                     item_id = item.get("id")
                     phase = item.get("phase")
@@ -998,16 +1139,15 @@ class OpenAICodexProvider(Provider):
                         phase = item_phases.get(item_id)
                     completed_text = item.get("text")
                     if (
-                        isinstance(item_id, str)
-                        and item_id not in streamed_item_ids
-                        and phase != "commentary"
-                        and isinstance(completed_text, str)
-                        and completed_text
-                    ):
-                        def add_completed_text(session):
-                            session["chunks"].append(completed_text)
-
-                        touch_session(sessions, session_id, sessions_lock, add_completed_text)
+                            isinstance(item_id, str)
+                            and item_id not in streamed_item_ids
+                            and isinstance(completed_text, str)
+                            and completed_text
+                        ):
+                        if phase == "commentary":
+                            writer.add_reasoning(completed_text)
+                        else:
+                            writer.add_answer(completed_text)
                 elif method == "thread/tokenUsage/updated":
                     usage = self._usage_from_event(params)
                     if usage:

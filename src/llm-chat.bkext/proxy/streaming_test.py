@@ -78,6 +78,14 @@ class ProviderStreamingTests(unittest.TestCase):
         self.assertIsNone(session["error"])
         self.assertEqual(session["usage"], {"input_tokens": 12, "output_tokens": 7})
 
+    def test_anthropic_streams_summarized_thinking_as_reasoning_rows(self) -> None:
+        session = self.stream_fixture(AnthropicProvider(), "anthropic-reasoning-success.sse")
+
+        self.assertEqual(
+            session["chunks"],
+            ["<reasoning>\n", "\tCheck one\n\tCheck two", "\n", "Answer"],
+        )
+
     def test_anthropic_surfaces_mid_stream_error(self) -> None:
         session = self.stream_fixture(AnthropicProvider(), "anthropic-error.sse")
 
@@ -96,6 +104,14 @@ class ProviderStreamingTests(unittest.TestCase):
             {"input_tokens": 9, "output_tokens": 4, "total_tokens": 13},
         )
 
+    def test_openai_streams_reasoning_summary_before_answer(self) -> None:
+        session = self.stream_fixture(OpenAIProvider(), "openai-reasoning-success.sse")
+
+        self.assertEqual(
+            session["chunks"],
+            ["<reasoning>\n", "\tCheck one\n\tCheck two", "\n", "Answer"],
+        )
+
     def test_openai_surfaces_error_event(self) -> None:
         session = self.stream_fixture(OpenAIProvider(), "openai-error.sse")
 
@@ -112,6 +128,14 @@ class ProviderStreamingTests(unittest.TestCase):
         self.assertEqual(
             session["usage"],
             {"input_tokens": 12, "output_tokens": 45, "total_tokens": 57},
+        )
+
+    def test_openrouter_streams_reasoning_summary_before_answer(self) -> None:
+        session = self.stream_fixture(OpenRouterProvider(), "openrouter-reasoning-success.sse")
+
+        self.assertEqual(
+            session["chunks"],
+            ["<reasoning>\n", "\tCheck one\n\tCheck two", "\n", "Answer"],
         )
 
     def test_openrouter_surfaces_failed_response(self) -> None:

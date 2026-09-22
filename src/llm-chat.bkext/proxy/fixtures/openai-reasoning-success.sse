@@ -1,0 +1,9 @@
+data: {"type":"response.created","response":{"id":"resp_123","status":"in_progress"}}
+
+data: {"type":"response.reasoning_summary_part.added","item_id":"rs_123","summary_index":0}
+
+data: {"type":"response.reasoning_summary_text.delta","item_id":"rs_123","summary_index":0,"delta":"Check one\nCheck two"}
+
+data: {"type":"response.output_text.delta","item_id":"msg_123","delta":"Answer"}
+
+data: {"type":"response.completed","response":{"id":"resp_123","status":"completed","error":null,"usage":{"input_tokens":9,"output_tokens":4,"total_tokens":13}}}
