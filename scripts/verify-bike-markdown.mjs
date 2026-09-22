@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { bikeToMarkdown, markdownToBike } from '../out/bike-markdown/index.js'
 
 const examples = [
-  readFileSync(new URL('../src/bike-markdown/tests/fixtures/writing.md', import.meta.url), 'utf8'),
+  readFileSync(new URL('../tools/bike-markdown/tests/fixtures/writing.md', import.meta.url), 'utf8'),
   '# Test\n\n[**Link**](https://example.com "Title") and hard\\\nbreak.\n\n```js\n\tcode\n\nend\n```\n\n- [x] Done\n',
   '<p align="center">\n<img src="image.png" />\n</p>\n\nText <span class="note">**bold**</span> and <!-- comment -->.\n',
   '![Screenshot](.github/images/screenshot.png)\n\nText ![Inline](image.png "Title") after.\n\n[![Linked](icon.png)](https://example.com)\n',

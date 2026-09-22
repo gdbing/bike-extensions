@@ -207,8 +207,8 @@ test('native serialization preserves structure and escapes attributes', () => {
 })
 
 test('representative fixture has stable canonical Markdown', () => {
-  const markdown = readFileSync('src/bike-markdown/tests/fixtures/writing.md', 'utf8')
-  const native = readFileSync('src/bike-markdown/tests/fixtures/writing.bike', 'utf8')
+  const markdown = readFileSync('tools/bike-markdown/tests/fixtures/writing.md', 'utf8')
+  const native = readFileSync('tools/bike-markdown/tests/fixtures/writing.bike', 'utf8')
   assert.equal(bikeToMarkdown(native), markdown)
   assertMarkdownRoundTrip(markdown)
   assert.equal(writeMarkdown(parseBike(markdownToBike(markdown))), markdown)

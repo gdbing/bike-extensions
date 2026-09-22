@@ -4,6 +4,9 @@ A standalone converter between native `.bike` files and ordinary Markdown.
 It interprets outline indentation as heading depth. It does not use Bike's
 built-in Markdown or former `.bikemd` file conversion.
 
+The standalone tool lives under `tools/`, outside the extension build's `src/`
+search paths. Its Node-based tests must not be bundled into Bike extensions.
+
 ## Usage
 
 Run from this repository with Node.js 22 or newer:

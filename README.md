@@ -15,7 +15,7 @@ independently.
 The repository also includes a standalone converter for native Bike documents
 and ordinary Markdown. Heading depth follows outline indentation, including
 Bike 2's `data-indent` attribute. See
-[`src/bike-markdown/README.md`](src/bike-markdown/README.md) for usage, conversion
+[`tools/bike-markdown/README.md`](tools/bike-markdown/README.md) for usage, conversion
 rules, examples and limitations.
 
 ```sh
