@@ -10,6 +10,19 @@ Each directory under `src` is a separate `.bkext` package. The extensions share
 the Extension Kit toolchain but can be built, installed, enabled, and released
 independently.
 
+## Bike ↔ Markdown converter
+
+The repository also includes a standalone converter for native Bike documents
+and ordinary Markdown. Heading depth follows outline indentation, including
+Bike 2's `data-indent` attribute. See
+[`src/bike-markdown/README.md`](src/bike-markdown/README.md) for usage, conversion
+rules, examples and limitations.
+
+```sh
+npm run convert -- to-md input.bike -o output.md
+npm run convert -- to-bike input.md -o output.bike
+```
+
 ## Inlining
 
 Inlining expands links to other Bike outlines and keeps the inline content

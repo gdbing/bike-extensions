@@ -8,12 +8,12 @@
     "build:inlining": "bike-ext build inlining",
     "build:llm-chat": "bike-ext build llm-chat",
     "build:navigation": "bike-ext build navigation",
-    "typecheck": "npm run typecheck:grahams-style && npm run typecheck:llm-chat && npm run typecheck:inlining && npm run typecheck:navigation",
+    "typecheck": "npm run typecheck:grahams-style && npm run typecheck:llm-chat && npm run typecheck:inlining && npm run typecheck:navigation && npm run typecheck:bike-markdown",
     "typecheck:grahams-style": "tsc --noEmit --project src/grahams-style.bkext/tsconfig.style.json",
     "typecheck:inlining": "tsc --noEmit --project src/inlining.bkext/tsconfig.app.json && tsc --noEmit --project src/inlining.bkext/tsconfig.dom.json && tsc --noEmit --project src/inlining.bkext/tsconfig.style.json",
     "typecheck:llm-chat": "tsc --noEmit --project src/llm-chat.bkext/tsconfig.app.json && tsc --noEmit --project src/llm-chat.bkext/tsconfig.dom.json && tsc --noEmit --project src/llm-chat.bkext/tsconfig.style.json",
     "typecheck:navigation": "tsc --noEmit --project src/navigation.bkext/tsconfig.app.json",
-    "test": "npm run test:inlining && npm run test:llm-chat",
+    "test": "npm run test:inlining && npm run test:llm-chat && npm run test:bike-markdown",
     "test:inlining": "tsc --project configs/tsconfig.inlining-tests.json --outDir out/tests/inlining && node out/tests/inlining/tests/inlining/run-tests.js",
     "test:llm-chat": "tsc --project configs/tsconfig.tests.json --outDir out/tests/llm-chat && node out/tests/llm-chat/tests/llm-chat/run-tests.js && python3 -m unittest discover -s src/llm-chat.bkext/proxy -p '*_test.py'",
     "build:install": "bike-ext build --install",
@@ -24,7 +24,12 @@
     "watch:grahams-style": "bike-ext watch grahams-style --install",
     "watch:inlining": "bike-ext watch inlining --install",
     "watch:llm-chat": "bike-ext watch llm-chat --install",
-    "watch:navigation": "bike-ext watch navigation --install"
+    "watch:navigation": "bike-ext watch navigation --install",
+    "build:bike-markdown": "node scripts/build-bike-markdown.mjs",
+    "convert": "node scripts/build-bike-markdown.mjs && node out/bike-markdown/cli.js",
+    "test:bike-markdown": "npm run build:bike-markdown && node --test out/bike-markdown/tests/*.test.js",
+    "typecheck:bike-markdown": "tsc --noEmit --project configs/tsconfig.bike-markdown.json",
+    "test:bike-markdown:live": "npm run build:bike-markdown && node scripts/verify-bike-markdown.mjs"
   },
   "keywords": [],
   "author": "",
@@ -32,7 +37,16 @@
   "type": "commonjs",
   "devDependencies": {
     "@bike-outliner/extension-kit": "github:bike-outliner/extension-kit",
+    "@types/mdast": "^4.0.4",
     "@types/node": "^24.12.0",
     "typescript": "6.0.2"
+  },
+  "dependencies": {
+    "domhandler": "^6.0.1",
+    "htmlparser2": "^12.0.0",
+    "mdast-util-from-markdown": "^2.0.3",
+    "mdast-util-gfm": "^3.1.0",
+    "mdast-util-to-markdown": "^2.1.2",
+    "micromark-extension-gfm": "^3.0.0"
   }
 }

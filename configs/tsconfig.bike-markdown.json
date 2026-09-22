@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "rootDir": "../src/bike-markdown",
+    "outDir": "../out/bike-markdown",
+    "types": ["node"],
+    "skipLibCheck": true,
+    "declaration": true
+  },
+  "include": ["../src/bike-markdown/**/*.ts"]
+}
