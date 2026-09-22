@@ -184,14 +184,14 @@ test('reports errors for unknown models and invalid config keys', () => {
   assert.ok(result.errors.some(e => e.includes('Unknown config key')))
 })
 
-test('parses reasoningEffort when provided', () => {
+test('parses extra-high reasoningEffort when provided', () => {
   const { root, byKey } = buildOutline([
     {
       text: '<config>',
       key: 'config',
       children: [
         { text: 'model: gpt-5.2', key: 'model' },
-        { text: 'reasoningEffort: medium', key: 'effort' }
+        { text: 'reasoningEffort: xhigh', key: 'effort' }
       ]
     },
     {
@@ -208,7 +208,7 @@ test('parses reasoningEffort when provided', () => {
 
   assert.equal(result.model, 'gpt-5.2')
   assert.equal(result.modelMarker, undefined)
-  assert.equal(result.reasoningEffort, 'medium')
+  assert.equal(result.reasoningEffort, 'xhigh')
   assert.deepEqual(result.errors, [])
 })
 

@@ -133,6 +133,8 @@ def validate_config(config: dict) -> None:
             errors.append("requestDefaults.model must be a non-empty string")
         if not _is_number(request_defaults.get("maxTokens")):
             errors.append("requestDefaults.maxTokens must be a number")
+        if request_defaults.get("reasoningEffort", "none") not in ("none", "low", "medium", "high", "xhigh"):
+            errors.append("requestDefaults.reasoningEffort is not supported")
 
     models = config.get("models")
     if not isinstance(models, list) or len(models) == 0:
@@ -276,9 +278,11 @@ def normalize_chat_request(body: dict) -> dict:
     if temperature is not None and not _is_number(temperature):
         raise RequestError("temperature must be a number")
 
-    reasoning_effort = body.get("reasoningEffort", "none")
+    reasoning_effort = body.get("reasoningEffort", REQUEST_DEFAULTS.get("reasoningEffort", "none"))
     if not isinstance(reasoning_effort, str):
         raise RequestError("reasoningEffort must be a string")
+    if reasoning_effort.lower() not in ("none", "low", "medium", "high", "xhigh"):
+        raise RequestError("reasoningEffort must be none, low, medium, high, or xhigh")
 
     provider_name = body.get("provider")
     if provider_name is not None and not _is_non_empty_string(provider_name):

@@ -142,6 +142,7 @@ test('streamCompletion infers provider from the resolved default model', async (
     model: configuredModel.name,
     maxTokens: 4096,
     provider: configuredModel.provider,
+    reasoningEffort: 'none',
     anthropicPromptCaching: true
   })
 })

@@ -7,6 +7,7 @@ import time
 from collections import deque
 from typing import Deque, Dict, Iterator, List, Optional, Union
 from urllib.error import HTTPError
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 
@@ -14,6 +15,21 @@ Message = Dict[str, Union[str, List[Dict[str, object]], Dict[str, object]]]
 
 UPSTREAM_TIMEOUT_SECONDS = 120
 CODEX_APP_SERVER_TIMEOUT_SECONDS = 300
+OPENROUTER_MODEL_CACHE_SECONDS = 3600
+openrouter_model_cache: Dict[str, tuple[float, Dict[str, object]]] = {}
+openrouter_model_cache_lock = threading.Lock()
+
+EFFORT_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+
+def ranked_effort(requested: str, supported: List[str]) -> str:
+    if not supported:
+        return requested
+    ordered = sorted(set(supported), key=EFFORT_ORDER.index)
+    if requested == "low":
+        return "low" if "low" in ordered else ordered[0]
+    slot = {"none": 0, "medium": 1, "high": 2, "xhigh": 3}[requested]
+    return ordered[min(slot, len(ordered) - 1)]
 
 
 class StreamProtocolError(Exception):
@@ -346,6 +362,7 @@ class AnthropicProvider(Provider):
         max_tokens: int,
         temperature: Optional[float],
         prompt_caching: bool,
+        reasoning_effort: str = "none",
     ) -> Dict[str, object]:
         prepared = self.prepare_messages(messages)
         system_prompt = prepared["system"]
@@ -362,10 +379,38 @@ class AnthropicProvider(Provider):
         }
         if system_prompt:
             body["system"] = system_prompt
-        if temperature is not None:
+        if temperature is not None and reasoning_effort == "none":
             body["temperature"] = temperature
         if prompt_caching:
             body["cache_control"] = {"type": "ephemeral", "ttl": "1h"}
+
+        model_lower = model.lower()
+        is_v5 = "-5" in model_lower and "-4-5" not in model_lower
+        is_new = is_v5 or any(version in model_lower for version in ("-4-6", "-4-7", "-4-8", "mythos"))
+        mandatory = "fable" in model_lower or "mythos" in model_lower
+        if reasoning_effort == "none":
+            if mandatory:
+                body["thinking"] = {"type": "adaptive"}
+                body["output_config"] = {"effort": "low"}
+            elif is_v5:
+                body["thinking"] = {"type": "disabled"}
+        elif is_new:
+            body["thinking"] = {"type": "adaptive"}
+            levels = ["low", "medium", "high", "xhigh"]
+            if "-4-6" in model_lower:
+                levels = ["low", "medium", "high", "max"]
+            if mandatory:
+                body["output_config"] = {"effort": ranked_effort(reasoning_effort, levels)}
+            else:
+                body["output_config"] = {"effort": ranked_effort(reasoning_effort, ["none", *levels])}
+        else:
+            if max_tokens <= 1024:
+                raise ValueError("Anthropic extended thinking requires maxTokens above 1024")
+            fractions = {"low": 0.25, "medium": 0.25, "high": 0.4, "xhigh": 0.6}
+            budget = max(1024, min(max_tokens - 1, int(max_tokens * fractions[reasoning_effort])))
+            body["thinking"] = {"type": "enabled", "budget_tokens": budget}
+        if body.get("thinking", {}).get("type") in ("enabled", "adaptive"):
+            body.pop("temperature", None)
         return body
 
     def stream(
@@ -387,8 +432,8 @@ class AnthropicProvider(Provider):
             max_tokens,
             temperature,
             anthropic_prompt_caching,
+            reasoning_effort or "none",
         )
-        # Anthropic does not support reasoning effort; ignore if provided
 
         req = Request(
             "https://api.anthropic.com/v1/messages",
@@ -487,6 +532,7 @@ class OpenAIProvider(Provider):
         max_tokens: int,
         temperature: Optional[float],
         reasoning_effort: Optional[str],
+        reasoning_metadata: Optional[Dict[str, object]] = None,
     ) -> Dict[str, object]:
         prepared = self.prepare_messages(messages)
         conversation = prepared["conversation"]
@@ -499,10 +545,18 @@ class OpenAIProvider(Provider):
         }
         if max_tokens:
             body["max_output_tokens"] = max_tokens
-        if temperature is not None:
+        if temperature is not None and reasoning_effort in (None, "none"):
             body["temperature"] = temperature
-        if reasoning_effort and reasoning_effort != "none":
-            body["reasoning"] = {"effort": reasoning_effort}
+        if reasoning_effort:
+            supported = ["none", "low", "medium", "high", "xhigh"]
+            if model.startswith("gpt-5-mini"):
+                supported = ["minimal", "low", "medium", "high"]
+            elif model.startswith("gpt-6-astra"):
+                supported = ["low", "medium", "high", "xhigh"]
+            resolved_effort = ranked_effort(reasoning_effort, supported)
+            body["reasoning"] = {"effort": resolved_effort}
+            if resolved_effort != "none":
+                body.pop("temperature", None)
         if instructions:
             body["instructions"] = instructions
         return body
@@ -514,6 +568,9 @@ class OpenAIProvider(Provider):
             "Content-Type": "application/json",
             "Authorization": f"Bearer {api_key}",
         }
+
+    def _reasoning_metadata(self, _model: str, _api_key: Optional[str]) -> Optional[Dict[str, object]]:
+        return None
 
     def stream(
         self,
@@ -529,7 +586,10 @@ class OpenAIProvider(Provider):
         sessions_lock,
     ) -> None:
         try:
-            body = self._build_body(messages, model, max_tokens, temperature, reasoning_effort)
+            body = self._build_body(
+                messages, model, max_tokens, temperature, reasoning_effort,
+                self._reasoning_metadata(model, api_key),
+            )
             req = Request(
                 self.responses_url,
                 data=json.dumps(body).encode(),
@@ -629,6 +689,71 @@ class OpenRouterProvider(OpenAIProvider):
     name = "openrouter"
     responses_url = "https://openrouter.ai/api/v1/responses"
 
+    def _reasoning_metadata(self, model: str, api_key: Optional[str]) -> Optional[Dict[str, object]]:
+        with openrouter_model_cache_lock:
+            cached = openrouter_model_cache.get(model)
+            if cached and time.monotonic() - cached[0] < OPENROUTER_MODEL_CACHE_SECONDS:
+                return cached[1]
+        if not api_key:
+            return None
+        try:
+            request = Request(
+                f"https://openrouter.ai/api/v1/model/{quote(model, safe='/')}",
+                headers={"Authorization": f"Bearer {api_key}"},
+            )
+            with urlopen(request, timeout=5) as response:
+                payload = json.load(response)
+            data = payload.get("data") if isinstance(payload, dict) else None
+            if not isinstance(data, dict):
+                return None
+            with openrouter_model_cache_lock:
+                openrouter_model_cache[model] = (time.monotonic(), data)
+            return data
+        except (HTTPError, OSError, ValueError) as error:
+            print(f"[OpenRouter] Could not load reasoning capabilities for {model}: {error}")
+            return None
+
+    def _build_body(
+        self,
+        messages: List[Message],
+        model: str,
+        max_tokens: int,
+        temperature: Optional[float],
+        reasoning_effort: Optional[str],
+        reasoning_metadata: Optional[Dict[str, object]] = None,
+    ) -> Dict[str, object]:
+        body = super()._build_body(messages, model, max_tokens, temperature, None)
+        parameters = reasoning_metadata.get("supported_parameters") if reasoning_metadata else None
+        if isinstance(parameters, list) and not {"reasoning", "reasoning_effort"}.intersection(parameters):
+            return body
+        reasoning = reasoning_metadata.get("reasoning") if reasoning_metadata else None
+        capabilities = reasoning if isinstance(reasoning, dict) else {}
+        supported = capabilities.get("supported_efforts")
+        levels = [level for level in supported if level in EFFORT_ORDER] if isinstance(supported, list) else None
+        if reasoning_effort == "none":
+            if capabilities.get("mandatory") is True:
+                body["reasoning"] = {"effort": ranked_effort("none", levels)} if levels else {"enabled": True}
+            else:
+                body["reasoning"] = {"enabled": False}
+        elif reasoning_effort:
+            known_levels = {
+                "deepseek/deepseek-v4-pro": ["high", "xhigh"],
+                "deepseek/deepseek-v4-flash": ["high", "xhigh"],
+                "moonshotai/kimi-k3": ["low", "high", "max"],
+                "x-ai/grok-4.3": ["none", "low", "medium", "high"],
+                "x-ai/grok-4.6": ["none", "low", "medium", "high", "xhigh"],
+            }
+            levels = levels or known_levels.get(model)
+            if model == "nousresearch/hermes-4-405b" and not levels:
+                body["reasoning"] = {"enabled": True}
+            else:
+                if levels and capabilities.get("mandatory") is not True and "none" not in levels:
+                    levels = ["none", *levels]
+                body["reasoning"] = {
+                    "effort": ranked_effort(reasoning_effort, levels) if levels else reasoning_effort
+                }
+        return body
+
 
 class OpenAICodexProvider(Provider):
     name = "openai-codex"
@@ -710,9 +835,8 @@ class OpenAICodexProvider(Provider):
             client.respond_error(request_id, -32601, f"Unsupported server request: {method}")
 
     @staticmethod
-    def _ensure_model_available(client: CodexAppServerClient, model: str) -> None:
+    def _ensure_model_available(client: CodexAppServerClient, model: str) -> Dict[str, object]:
         cursor: Optional[str] = None
-        available: List[str] = []
         while True:
             params: Dict[str, object] = {"limit": 100, "includeHidden": True}
             if cursor:
@@ -726,9 +850,8 @@ class OpenAICodexProvider(Provider):
                     for key in ("id", "model"):
                         value = entry.get(key)
                         if isinstance(value, str):
-                            available.append(value)
-            if model in available:
-                return
+                            if value == model:
+                                return entry
             next_cursor = result.get("nextCursor")
             if not isinstance(next_cursor, str) or not next_cursor:
                 break
@@ -762,7 +885,7 @@ class OpenAICodexProvider(Provider):
                 }
             })
             client.notify("initialized")
-            self._ensure_model_available(client, model)
+            model_info = self._ensure_model_available(client, model)
 
             prepared = self.prepare_messages(messages)
             instructions = prepared["instructions"]
@@ -817,8 +940,17 @@ class OpenAICodexProvider(Provider):
                 "approvalPolicy": "never",
                 "sandboxPolicy": {"type": "readOnly"},
             }
-            if reasoning_effort and reasoning_effort != "none":
-                turn_params["effort"] = reasoning_effort
+            if reasoning_effort:
+                options = model_info.get("supportedReasoningEfforts")
+                supported = [
+                    value for option in options
+                    if isinstance(option, dict)
+                    and isinstance((value := option.get("reasoningEffort")), str)
+                    and value in EFFORT_ORDER
+                ] if isinstance(options, list) else []
+                if not supported:
+                    supported = ["low", "medium", "high", "xhigh"] if model == "gpt-6-astra" else ["none", "low", "medium", "high", "xhigh"]
+                turn_params["effort"] = ranked_effort(reasoning_effort, supported)
             turn_result = client.request("turn/start", turn_params)
             turn = turn_result.get("turn")
             turn_id = turn.get("id") if isinstance(turn, dict) else None

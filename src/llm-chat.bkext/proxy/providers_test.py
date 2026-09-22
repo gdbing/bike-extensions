@@ -1,4 +1,5 @@
 import threading
+from io import BytesIO
 import unittest
 from unittest.mock import patch
 
@@ -7,6 +8,7 @@ from providers import (
     OpenAICodexProvider,
     OpenAIProvider,
     OpenRouterProvider,
+    ranked_effort,
     merge_same_role_runs,
 )
 from server import (
@@ -161,6 +163,25 @@ class OpenAIProviderTests(unittest.TestCase):
         )
 
         self.assertEqual(body["max_output_tokens"], 100)
+        self.assertEqual(body["reasoning"], {"effort": "none"})
+
+    def test_maps_settings_to_first_four_supported_levels(self) -> None:
+        provider = OpenAIProvider()
+        messages = [{"role": "user", "content": "Hello"}]
+        self.assertEqual(provider._build_body(messages, "gpt-5-mini", 4096, None, "none")["reasoning"], {"effort": "minimal"})
+        self.assertEqual(provider._build_body(messages, "gpt-5-mini", 4096, None, "medium")["reasoning"], {"effort": "low"})
+        self.assertEqual(provider._build_body(messages, "gpt-5-mini", 4096, None, "xhigh")["reasoning"], {"effort": "high"})
+        self.assertEqual(provider._build_body(messages, "gpt-5.2", 4096, None, "xhigh")["reasoning"], {"effort": "high"})
+        self.assertEqual(
+            [ranked_effort(level, ["none", "low", "medium", "high"]) for level in ("none", "medium", "high", "xhigh")],
+            ["none", "low", "medium", "high"],
+        )
+        self.assertEqual(ranked_effort("medium", ["low", "high"]), "high")
+        self.assertEqual(ranked_effort("xhigh", ["high", "max"]), "max")
+
+    def test_excludes_temperature_when_reasoning_is_active(self) -> None:
+        body = OpenAIProvider()._build_body([{"role": "user", "content": "Hi"}], "gpt-5-mini", 4096, 0.5, "none")
+        self.assertNotIn("temperature", body)
 
 
 class AnthropicProviderCachingTests(unittest.TestCase):
@@ -193,8 +214,67 @@ class AnthropicProviderCachingTests(unittest.TestCase):
 
         self.assertNotIn("cache_control", body)
 
+    def test_new_models_use_adaptive_thinking_and_explicit_disable(self) -> None:
+        messages = [{"role": "user", "content": "Hello"}]
+        off = self.provider._build_body(messages, "claude-sonnet-5", 4096, None, False, "none")
+        high = self.provider._build_body(messages, "claude-sonnet-5", 4096, None, False, "xhigh")
+        mandatory = self.provider._build_body(messages, "claude-fable-5-1", 4096, 0.5, False, "none")
+        self.assertEqual(off["thinking"], {"type": "disabled"})
+        self.assertEqual(high["thinking"], {"type": "adaptive"})
+        self.assertEqual(high["output_config"], {"effort": "high"})
+        sonnet_46 = self.provider._build_body(messages, "claude-sonnet-4-6", 4096, None, False, "xhigh")
+        self.assertEqual(sonnet_46["output_config"], {"effort": "high"})
+        self.assertEqual(mandatory["output_config"], {"effort": "low"})
+        self.assertNotIn("temperature", mandatory)
+
+    def test_older_models_use_manual_thinking_budget(self) -> None:
+        body = self.provider._build_body([{"role": "user", "content": "Hi"}], "claude-haiku-4-5", 4096, 0.5, False, "medium")
+        self.assertEqual(body["thinking"]["type"], "enabled")
+        self.assertGreaterEqual(body["thinking"]["budget_tokens"], 1024)
+        self.assertNotIn("temperature", body)
+
 
 class OpenRouterProviderTests(unittest.TestCase):
+    def test_reads_model_reasoning_capabilities(self) -> None:
+        payload = b'{"data":{"supported_parameters":["reasoning"],"reasoning":{"mandatory":false,"supported_efforts":["high","xhigh"]}}}'
+        with patch("providers.urlopen", return_value=BytesIO(payload)) as mocked_urlopen:
+            metadata = OpenRouterProvider()._reasoning_metadata("example/model", "test-key")
+        self.assertEqual(metadata["reasoning"]["supported_efforts"], ["high", "xhigh"])
+        request = mocked_urlopen.call_args.args[0]
+        self.assertEqual(request.full_url, "https://openrouter.ai/api/v1/model/example/model")
+
+    def test_explicitly_disables_reasoning_and_maps_deepseek_levels(self) -> None:
+        provider = OpenRouterProvider()
+        messages = [{"role": "user", "content": "Hello"}]
+        def body(effort):
+            return provider._build_body(messages, "deepseek/deepseek-v4-pro", 4096, None, effort)
+        self.assertEqual(body("none")["reasoning"], {"enabled": False})
+        self.assertEqual(body("medium")["reasoning"], {"effort": "high"})
+        self.assertEqual(body("high")["reasoning"], {"effort": "xhigh"})
+        self.assertEqual(body("xhigh")["reasoning"], {"effort": "xhigh"})
+
+    def test_uses_model_metadata_for_mandatory_and_available_levels(self) -> None:
+        provider = OpenRouterProvider()
+        messages = [{"role": "user", "content": "Hello"}]
+        metadata = {
+            "supported_parameters": ["reasoning"],
+            "reasoning": {"mandatory": True, "supported_efforts": ["low", "high"]},
+        }
+        off = provider._build_body(messages, "example/model", 4096, None, "none", metadata)
+        medium = provider._build_body(messages, "example/model", 4096, None, "medium", metadata)
+        self.assertEqual(off["reasoning"], {"effort": "low"})
+        self.assertEqual(medium["reasoning"], {"effort": "high"})
+        metadata["reasoning"]["mandatory"] = False
+        disabled = provider._build_body(messages, "example/model", 4096, None, "none", metadata)
+        self.assertEqual(disabled["reasoning"], {"enabled": False})
+
+    def test_omits_reasoning_for_non_reasoning_model(self) -> None:
+        body = OpenRouterProvider()._build_body(
+            [{"role": "user", "content": "Hello"}], "example/model", 4096, None,
+            "high", {"supported_parameters": []},
+        )
+        self.assertNotIn("reasoning", body)
+
     def test_prepare_messages_uses_last_system_prompt(self) -> None:
         provider = OpenRouterProvider()
         messages = [
@@ -251,7 +331,10 @@ class FakeCodexAppServerClient:
             return {}
         if method == "model/list":
             return {
-                "data": [{"id": model, "model": model} for model in self.models],
+                "data": [
+                    {"id": model, "model": model} if isinstance(model, str) else model
+                    for model in self.models
+                ],
                 "nextCursor": None,
             }
         if method == "thread/start":
@@ -296,6 +379,24 @@ def create_codex_session():
 
 
 class OpenAICodexProviderTests(unittest.TestCase):
+    def test_uses_model_advertised_reasoning_levels(self) -> None:
+        client = FakeCodexAppServerClient(
+            events=[{"method": "turn/completed", "params": {"turn": {"id": "turn-1", "status": "completed"}}}],
+            models=[{
+                "id": "gpt-test", "model": "gpt-test",
+                "supportedReasoningEfforts": [
+                    {"reasoningEffort": "low"}, {"reasoningEffort": "high"},
+                ],
+            }],
+        )
+        sessions, lock = create_codex_session()
+        with patch("providers.CodexAppServerClient", return_value=client):
+            OpenAICodexProvider().stream(
+                "test-session", [{"role": "user", "content": "Hello"}], None,
+                "gpt-test", 4096, None, "none", False, sessions, lock,
+            )
+        self.assertEqual(dict(client.requests)["turn/start"]["effort"], "low")
+
     def test_does_not_require_api_key(self) -> None:
         provider = OpenAICodexProvider()
 
@@ -413,7 +514,7 @@ class OpenAICodexProviderTests(unittest.TestCase):
             ],
         )
         self.assertEqual(requests["turn/start"]["input"], [{"type": "text", "text": "Latest"}])
-        self.assertEqual(requests["turn/start"]["effort"], "high")
+        self.assertEqual(requests["turn/start"]["effort"], "medium")
         self.assertNotIn("maxTokens", requests["turn/start"])
         self.assertNotIn("temperature", requests["turn/start"])
 

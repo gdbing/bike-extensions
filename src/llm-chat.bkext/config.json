@@ -8,7 +8,8 @@
   "anthropicPromptCaching": true,
   "requestDefaults": {
     "model": "claude-haiku-4-5",
-    "maxTokens": 4096
+    "maxTokens": 4096,
+    "reasoningEffort": "none"
   },
   "defaultSystemMessage": "You are a helpful assistant.\\nKeep replies concise and useful.",
   "models": [

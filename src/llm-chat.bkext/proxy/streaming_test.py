@@ -51,6 +51,8 @@ class ProviderStreamingTests(unittest.TestCase):
     def stream_fixture(self, provider, fixture_name: str):
         sessions, lock = create_session()
         response = StreamResponse.from_fixture(fixture_name)
+        if isinstance(provider, OpenRouterProvider):
+            provider._reasoning_metadata = lambda _model, _api_key: None
         with patch("providers.urlopen", return_value=response) as mocked_urlopen:
             provider.stream(
                 "test-session",

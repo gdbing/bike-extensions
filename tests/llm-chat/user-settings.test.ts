@@ -65,12 +65,14 @@ test('effective config overlays valid Bike defaults and preserves proxy config',
   const defaults = new FakeDefaultsStore()
   defaults.set(USER_SETTING_KEYS.defaultModel, 'claude-sonnet-4-5')
   defaults.set(USER_SETTING_KEYS.maxTokens, 1024)
+  defaults.set(USER_SETTING_KEYS.reasoningEffort, 'xhigh')
   defaults.set(USER_SETTING_KEYS.defaultSystemMessage, 'User system message')
 
   const effective = createEffectiveConfig(BASE_CONFIG, defaults)
 
   assert.equal(effective.requestDefaults.model, 'claude-sonnet-4-5')
   assert.equal(effective.requestDefaults.maxTokens, 1024)
+  assert.equal(effective.requestDefaults.reasoningEffort, 'xhigh')
   assert.equal(effective.defaultSystemMessage, 'User system message')
   assert.deepEqual(effective.server, BASE_CONFIG.server)
   assert.equal(effective.pollingIntervalMs, BASE_CONFIG.pollingIntervalMs)
@@ -83,12 +85,14 @@ test('invalid Bike defaults fall back to config.json values', () => {
   const defaults = new FakeDefaultsStore()
   defaults.set(USER_SETTING_KEYS.defaultModel, 'not-a-configured-model')
   defaults.set(USER_SETTING_KEYS.maxTokens, -1)
+  defaults.set(USER_SETTING_KEYS.reasoningEffort, 'invalid')
   defaults.set(USER_SETTING_KEYS.defaultSystemMessage, '')
 
   const effective = createEffectiveConfig(BASE_CONFIG, defaults)
 
   assert.equal(effective.requestDefaults.model, BASE_CONFIG.requestDefaults.model)
   assert.equal(effective.requestDefaults.maxTokens, BASE_CONFIG.requestDefaults.maxTokens)
+  assert.equal(effective.requestDefaults.reasoningEffort, 'none')
   assert.equal(effective.defaultSystemMessage, BASE_CONFIG.defaultSystemMessage)
 })
 
@@ -99,11 +103,13 @@ test('cleared settings read back from registered config defaults', () => {
   applyUserSettingsPatch(defaults, BASE_CONFIG, {
     defaultModel: 'claude-sonnet-4-5',
     maxTokens: 2048,
+    reasoningEffort: 'high',
     defaultSystemMessage: 'Override'
   })
   applyUserSettingsPatch(defaults, BASE_CONFIG, {
     defaultModel: null,
     maxTokens: null,
+    reasoningEffort: null,
     defaultSystemMessage: null
   })
 
@@ -111,6 +117,7 @@ test('cleared settings read back from registered config defaults', () => {
   assert.deepEqual(snapshot.values, {
     defaultModel: BASE_CONFIG.requestDefaults.model,
     maxTokens: BASE_CONFIG.requestDefaults.maxTokens,
+    reasoningEffort: 'none',
     defaultSystemMessage: BASE_CONFIG.defaultSystemMessage
   })
   assert.deepEqual(snapshot.modelOptions, ['claude-haiku-4-5', 'claude-sonnet-4-5'])

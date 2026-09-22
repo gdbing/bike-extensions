@@ -1,9 +1,12 @@
 import type { JSONStore, JSONValue } from 'bike/app'
-import type { ExtensionConfig } from './config'
+import type { ExtensionConfig, ReasoningEffort } from './config'
+
+export type UserReasoningEffort = Exclude<ReasoningEffort, 'low'>
 
 export const USER_SETTING_KEYS = {
   defaultModel: 'defaultModel',
   maxTokens: 'maxTokens',
+  reasoningEffort: 'reasoningEffort',
   defaultSystemMessage: 'defaultSystemMessage'
 } as const
 
@@ -12,6 +15,7 @@ export type UserSettingKey = typeof USER_SETTING_KEYS[keyof typeof USER_SETTING_
 export type UserSettingsValues = {
   defaultModel: string
   maxTokens: number
+  reasoningEffort: UserReasoningEffort
   defaultSystemMessage: string
 }
 
@@ -24,6 +28,7 @@ export type UserSettingsSnapshot = {
 export type UserSettingsPatch = Partial<{
   defaultModel: string | null
   maxTokens: number | null
+  reasoningEffort: UserReasoningEffort | null
   defaultSystemMessage: string | null
 }>
 
@@ -42,6 +47,7 @@ export function registerConfigDefaults(defaultsStore: JSONStore, config: Extensi
   defaultsStore.registerDefaults({
     [USER_SETTING_KEYS.defaultModel]: config.requestDefaults.model,
     [USER_SETTING_KEYS.maxTokens]: config.requestDefaults.maxTokens,
+    [USER_SETTING_KEYS.reasoningEffort]: config.requestDefaults.reasoningEffort ?? 'none',
     [USER_SETTING_KEYS.defaultSystemMessage]:
       typeof config.defaultSystemMessage === 'string'
         ? encodeStoredSystemMessage(config.defaultSystemMessage)
@@ -60,7 +66,8 @@ export function createEffectiveConfig(
     requestDefaults: {
       ...baseConfig.requestDefaults,
       model: values.defaultModel,
-      maxTokens: values.maxTokens
+      maxTokens: values.maxTokens,
+      reasoningEffort: values.reasoningEffort
     },
     defaultSystemMessage: values.defaultSystemMessage
   }
@@ -109,6 +116,15 @@ export function applyUserSettingsPatch(
     }
   }
 
+  if (Object.prototype.hasOwnProperty.call(patch, 'reasoningEffort')) {
+    const value = patch.reasoningEffort
+    if (isUserReasoningEffort(value)) {
+      defaultsStore.set(USER_SETTING_KEYS.reasoningEffort, value)
+    } else {
+      defaultsStore.delete(USER_SETTING_KEYS.reasoningEffort)
+    }
+  }
+
   if (Object.prototype.hasOwnProperty.call(patch, 'defaultSystemMessage')) {
     const value = patch.defaultSystemMessage
     if (typeof value !== 'string' || value.trim().length === 0) {
@@ -128,6 +144,10 @@ function readUserSettingsValues(
       readDefaultModel(defaultsStore, baseConfig) ?? baseConfig.requestDefaults.model,
     maxTokens:
       readMaxTokens(defaultsStore) ?? baseConfig.requestDefaults.maxTokens,
+    reasoningEffort:
+      readReasoningEffort(defaultsStore) ??
+      (isUserReasoningEffort(baseConfig.requestDefaults.reasoningEffort)
+        ? baseConfig.requestDefaults.reasoningEffort : 'none'),
     defaultSystemMessage:
       readDefaultSystemMessage(defaultsStore) ?? baseConfig.defaultSystemMessage ?? ''
   }
@@ -146,6 +166,15 @@ function readDefaultModel(
 function readMaxTokens(defaultsStore?: ReadableDefaultsStore): number | undefined {
   const value = readDefaultValue(defaultsStore, USER_SETTING_KEYS.maxTokens)
   return validateMaxTokens(value)
+}
+
+function readReasoningEffort(defaultsStore?: ReadableDefaultsStore): UserReasoningEffort | undefined {
+  const value = readDefaultValue(defaultsStore, USER_SETTING_KEYS.reasoningEffort)
+  return isUserReasoningEffort(value) ? value : undefined
+}
+
+function isUserReasoningEffort(value: unknown): value is UserReasoningEffort {
+  return value === 'none' || value === 'medium' || value === 'high' || value === 'xhigh'
 }
 
 function readDefaultSystemMessage(defaultsStore?: ReadableDefaultsStore): string | undefined {

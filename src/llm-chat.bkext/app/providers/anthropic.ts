@@ -78,7 +78,7 @@ export async function* streamCompletion(
   const temperature = options.temperature
   const provider = options.provider ?? resolveProviderForModel(model, config.models)
   const apiKey = options.apiKey ?? readProviderApiKey(provider)
-  const reasoningEffort = options.reasoningEffort
+  const reasoningEffort = options.reasoningEffort ?? config.requestDefaults.reasoningEffort ?? 'none'
 
   // Start chat session
   const startPayload: Record<string, unknown> = {

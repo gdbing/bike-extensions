@@ -11,5 +11,5 @@ export interface StreamOptions {
   temperature?: number
   provider?: ProviderName
   apiKey?: string
-  reasoningEffort?: 'none' | 'low' | 'medium' | 'high'
+  reasoningEffort?: import('../config').ReasoningEffort
 }

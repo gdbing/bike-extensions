@@ -3,6 +3,7 @@ import type { DOMExtensionContext, DOMProtocol } from 'bike/dom'
 type SettingsValues = {
   defaultModel: string
   maxTokens: number
+  reasoningEffort: 'none' | 'medium' | 'high' | 'xhigh'
   defaultSystemMessage: string
 }
 
@@ -21,6 +22,7 @@ type SettingsSnapshot = {
 type SettingsPatch = Partial<{
   defaultModel: string | null
   maxTokens: number | null
+  reasoningEffort: SettingsValues['reasoningEffort'] | null
   defaultSystemMessage: string | null
 }>
 
@@ -91,10 +93,40 @@ function renderSettings(
   root.replaceChildren()
   root.append(
     createModelRow(context, snapshot),
+    createReasoningRow(context, snapshot),
     createMaxTokensRow(root, context, state, snapshot),
     createSystemMessageRow(root, context, state, snapshot),
     ...createApiKeyRows(root, context, state, snapshot)
   )
+}
+
+function createReasoningRow(
+  context: DOMExtensionContext<SettingsProtocol>,
+  snapshot: SettingsSnapshot
+): HTMLDivElement {
+  const select = document.createElement('select')
+  applyControlStyle(select)
+  for (const [value, label] of [
+    ['none', 'None'],
+    ['medium', 'Medium'],
+    ['high', 'High'],
+    ['xhigh', 'Extra high']
+  ]) {
+    const option = document.createElement('option')
+    option.value = value
+    option.textContent = label
+    select.append(option)
+  }
+  select.value = snapshot.values.reasoningEffort
+  select.addEventListener('change', () => {
+    postPatch(context, { reasoningEffort: select.value as SettingsValues['reasoningEffort'] })
+  })
+  const row = createRow('Reasoning level', select)
+  const note = document.createElement('span')
+  note.textContent = 'Uses the first four levels the model offers. Some models cannot turn reasoning off.'
+  Object.assign(note.style, { display: 'block', marginTop: '5px', fontSize: '11px', opacity: '0.7' })
+  row.append(note)
+  return row
 }
 
 function shouldDeferSnapshot(root: HTMLElement): boolean {

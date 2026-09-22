@@ -1,5 +1,5 @@
 import type { Row } from 'bike/app'
-import { getConfig, ModelDefinition, ProviderName } from './config'
+import { getConfig, ModelDefinition, ProviderName, ReasoningEffort } from './config'
 import { walkConversationMarkers } from './conversation-grammar'
 import { isDescendant, nextRowAfterSubtree } from './outline-walk'
 
@@ -9,12 +9,12 @@ export interface ConversationSettings {
   provider?: ProviderName
   maxTokens?: number
   temperature?: number
-  reasoningEffort?: 'none' | 'low' | 'medium' | 'high'
+  reasoningEffort?: ReasoningEffort
   errors: string[]
 }
 
 const ALLOWED_CONFIG_KEYS = new Set(['model', 'provider', 'maxTokens', 'temperature', 'reasoningEffort'])
-const ALLOWED_REASONING_EFFORT = new Set(['none', 'low', 'medium', 'high'])
+const ALLOWED_REASONING_EFFORT = new Set(['none', 'low', 'medium', 'high', 'xhigh'])
 
 export function parseConversationSettings(
   root: Row,
@@ -163,7 +163,7 @@ function applyConfig(
   if (key === 'reasoningEffort') {
     const effort = rawValue.toLowerCase()
     if (!ALLOWED_REASONING_EFFORT.has(effort)) {
-      errors.push(`reasoningEffort must be one of none, low, medium, high: ${rawValue}`)
+      errors.push(`reasoningEffort must be one of none, low, medium, high, xhigh: ${rawValue}`)
     } else {
       values.reasoningEffort = effort as ConversationSettings['reasoningEffort']
     }

@@ -9,6 +9,7 @@ export interface ModelDefinition {
 }
 
 export type ProviderName = 'anthropic' | 'openai' | 'openai-codex' | 'openrouter'
+export type ReasoningEffort = 'none' | 'low' | 'medium' | 'high' | 'xhigh'
 
 const PROVIDER_NAMES = new Set<ProviderName>([
   'anthropic',
@@ -28,6 +29,7 @@ export interface ExtensionConfig {
   requestDefaults: {
     model: string
     maxTokens: number
+    reasoningEffort?: ReasoningEffort
   }
   defaultSystemMessage?: string
   models: ModelDefinition[]
@@ -103,6 +105,10 @@ function assertConfig(value: PartialConfig): asserts value is ExtensionConfig {
     }
     if (!isNumber(value.requestDefaults.maxTokens)) {
       errors.push('requestDefaults.maxTokens must be a number')
+    }
+    if (value.requestDefaults.reasoningEffort !== undefined &&
+      !['none', 'low', 'medium', 'high', 'xhigh'].includes(value.requestDefaults.reasoningEffort)) {
+      errors.push('requestDefaults.reasoningEffort is not supported')
     }
   }
 

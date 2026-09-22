@@ -83,12 +83,17 @@ python3 server.py
 
 Bike Settings exposes user preferences for:
 - default model
+- reasoning level (`none`, `medium`, `high`, or `extra high`)
 - max tokens (API-key providers; Codex app-server does not expose a per-turn output-token limit)
 - default system message
 - provider API keys, stored in Bike's macOS Keychain namespace
 - whether errors are inserted into the outline
 
 Non-secret values are stored in Bike defaults and override the app-side defaults from `src/llm-chat.bkext/config.json`. Clearing a non-secret Bike setting falls back to `config.json`.
+
+The reasoning level defaults to `none`. The four settings select the first, second, third, and fourth levels a model offers, from least to most thinking. If the model offers fewer than four levels, higher settings repeat its highest level; levels beyond the fourth are ignored. A supported off setting counts as the first level. For example, OpenAI GPT-5.2 offers `none`, `low`, `medium`, `high`, and `xhigh`, so the four settings send `none`, `low`, `medium`, and `high`. DeepSeek V4 Pro offers off, `high`, and `xhigh`, so the settings send off, `high`, `xhigh`, and `xhigh`. Models that require thinking, such as Claude Fable 5.1, start at their lowest thinking level. An outline `<config>` value overrides this preference for that conversation.
+
+For OpenRouter, the proxy reads the model's reasoning capabilities and caches them for one hour. If that lookup fails, it uses known levels for selected configured models and otherwise passes the requested level through to OpenRouter.
 
 Edit `src/llm-chat.bkext/config.json` to adjust:
 - the proxy server URL
@@ -181,7 +186,7 @@ After pressing `Shift+Cmd+L`, a model-named block will be added with the respons
 ### Outline Config Markers
 
 - `<model>`: first non-empty line under the marker is matched (case-insensitive) against the ordered `models` list in `config.json`. The first match wins; unknown models raise errors. The provider is selected automatically from the matched model (or constrained by `<config>` `provider` if set).
-- `<config>`: conversation marker with `key: value` lines (simple scalars). Allowed keys: `model` (exact string), `provider` (from the configured `models` list), `maxTokens` (positive number), `temperature` (0–2), `reasoningEffort` (`none`/`low`/`medium`/`high` for OpenAI). `maxTokens` and `temperature` apply to API-key providers; Codex app-server does not expose either as a per-turn setting. Unknown keys or invalid values raise errors.
+- `<config>`: conversation marker with `key: value` lines (simple scalars). Allowed keys: `model` (exact string), `provider` (from the configured `models` list), `maxTokens` (positive number), `temperature` (0–2), `reasoningEffort` (`none`/`medium`/`high`/`xhigh` for the four settings, or legacy `low` for the provider's low level when available). `maxTokens` and `temperature` apply to API-key providers; Codex app-server does not expose either as a per-turn setting. Unknown keys or invalid values raise errors.
 - Multiple markers are merged in document order; later values win. Markers after the cursor row are ignored.
 - Fuzzy model matching: `<model>` also supports substring matching (e.g., `sonnet` matches `claude-sonnet-4-5`) and in-order token matching (e.g., `sonnet 4.5` matches `claude-sonnet-4-5`).
 
