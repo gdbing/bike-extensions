@@ -1,6 +1,7 @@
 import json
 import os
 import queue
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -8,11 +9,13 @@ import time
 from collections import deque
 from contextlib import ExitStack
 from datetime import datetime, timezone
-from typing import Deque, Dict, Iterator, List, Optional, Union
+from typing import Deque, Dict, Iterator, List, Optional, Tuple, Union
 from uuid import uuid4
 from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
+
+from claude_compat import history_import_problem
 
 
 Message = Dict[str, Union[str, List[Dict[str, object]], Dict[str, object]]]
@@ -48,6 +51,12 @@ class ClaudeCLIError(Exception):
     pass
 
 
+CLAUDE_CLI_NOT_FOUND = (
+    "Claude Code CLI was not found. Install Claude Code, then run `claude` "
+    "and sign in with the Claude subscription you want to use."
+)
+
+
 class ClaudeCLIClient:
     """Run one isolated `claude -p` request and expose its JSONL messages."""
 
@@ -70,10 +79,7 @@ class ClaudeCLIClient:
                 env=environment,
             )
         except FileNotFoundError as error:
-            raise ClaudeCLIError(
-                "Claude Code CLI was not found. Install Claude Code, then run `claude` "
-                "and sign in with the Claude subscription you want to use."
-            ) from error
+            raise ClaudeCLIError(CLAUDE_CLI_NOT_FOUND) from error
 
         if self.process.stdin is None or self.process.stdout is None or self.process.stderr is None:
             self.close()
@@ -689,28 +695,51 @@ class AnthropicProvider(Provider):
             set_session_value(sessions, session_id, sessions_lock, "done", True)
 
 
+class ClaudeCLICompatibility:
+    """Check history import once per installed `claude` build, before first use."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._verified_build: Optional[Tuple[str, int, int]] = None
+
+    @staticmethod
+    def _installed_build() -> Tuple[str, int, int]:
+        executable = shutil.which("claude")
+        if executable is None:
+            raise ClaudeCLIError(CLAUDE_CLI_NOT_FOUND)
+        path = os.path.realpath(executable)
+        status = os.stat(path)
+        return path, status.st_mtime_ns, status.st_size
+
+    def ensure(self, provider: "ClaudeSubscriptionProvider") -> None:
+        build = self._installed_build()
+        with self._lock:
+            if build == self._verified_build:
+                return
+            try:
+                problem = history_import_problem(provider)
+            except (OSError, subprocess.SubprocessError) as error:
+                problem = str(error)
+            if problem:
+                raise ClaudeCLIError(
+                    f"Claude Code at {build[0]} failed LLM Chat's history import check: {problem}. "
+                    "Requests are blocked so outline history is not silently dropped."
+                )
+            self._verified_build = build
+
+
+claude_cli_compatibility = ClaudeCLICompatibility()
+
+
 class ClaudeSubscriptionProvider(Provider):
     name = "claude"
     requires_api_key = False
 
-    _CREDENTIAL_ENVIRONMENT_KEYS = (
-        "ANTHROPIC_API_KEY",
-        "ANTHROPIC_AUTH_TOKEN",
-        "ANTHROPIC_PROFILE",
-        "ANTHROPIC_BASE_URL",
-        "ANTHROPIC_ORGANIZATION_ID",
-        "ANTHROPIC_WORKSPACE_ID",
-        "ANTHROPIC_FEDERATION_RULE_ID",
-        "ANTHROPIC_MODEL",
-        "ANTHROPIC_AWS_API_KEY",
-        "ANTHROPIC_FOUNDRY_API_KEY",
-        "ANTHROPIC_FOUNDRY_AUTH_TOKEN",
-        "AWS_BEARER_TOKEN_BEDROCK",
-        "CLAUDE_CODE_USE_BEDROCK",
-        "CLAUDE_CODE_USE_VERTEX",
-        "CLAUDE_CODE_USE_FOUNDRY",
-        "CLAUDE_CODE_USE_ANTHROPIC_AWS",
-    )
+    # Anything here can select API billing, another backend, or remap model aliases.
+    # Prefixes keep newly added CLI variables covered; CLAUDE_CODE_OAUTH_TOKEN is
+    # subscription auth and is kept.
+    _STRIPPED_ENVIRONMENT_PREFIXES = ("ANTHROPIC_", "CLAUDE_CODE_USE_")
+    _STRIPPED_ENVIRONMENT_KEYS = ("AWS_BEARER_TOKEN_BEDROCK",)
 
     def prepare_messages(self, messages: List[Message]) -> Dict[str, Union[str, List[Message]]]:
         for message in messages:
@@ -734,10 +763,15 @@ class ClaudeSubscriptionProvider(Provider):
         return user_prompt.strip() or "You are a helpful assistant."
 
     @staticmethod
+    def _cli_prompt(prompt: str) -> str:
+        # The CLI answers a leading slash command itself without calling the model.
+        return f" {prompt}" if prompt.startswith("/") else prompt
+
+    @staticmethod
     def _write_history(history: List[Message], model: str, cwd: str) -> Optional[str]:
         """Import outline turns through Claude's internal JSONL resume format.
 
-        This compatibility boundary is covered by the opt-in real-CLI wire test.
+        This compatibility boundary is checked per CLI build by claude_compat.
         Never fall back to flattening history into a user prompt if resume fails.
         """
         if not history:
@@ -767,10 +801,16 @@ class ClaudeSubscriptionProvider(Provider):
         return transcript_path
 
     @classmethod
-    def _environment(cls, max_tokens: int, reasoning_effort: Optional[str]) -> Dict[str, str]:
-        environment = dict(os.environ)
-        for key in cls._CREDENTIAL_ENVIRONMENT_KEYS:
-            environment.pop(key, None)
+    def _environment(
+        cls,
+        max_tokens: int,
+        reasoning_effort: Optional[str],
+        base: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, str]:
+        environment = dict(os.environ if base is None else base)
+        for key in list(environment):
+            if key.startswith(cls._STRIPPED_ENVIRONMENT_PREFIXES) or key in cls._STRIPPED_ENVIRONMENT_KEYS:
+                del environment[key]
 
         environment.update({
             "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(max_tokens),
@@ -861,6 +901,7 @@ class ClaudeSubscriptionProvider(Provider):
             assert isinstance(user_system_prompt, str)
             assert isinstance(conversation, list)
 
+            claude_cli_compatibility.ensure(self)
             system_prompt = self._system_prompt(user_system_prompt)
             prompt = conversation[-1]["content"]
             assert isinstance(prompt, str)
@@ -873,7 +914,7 @@ class ClaudeSubscriptionProvider(Provider):
                 transcript_path = self._write_history(conversation[:-1], model, cwd)
                 client = ClaudeCLIClient(
                     self._command(model, system_prompt, transcript_path),
-                    prompt,
+                    self._cli_prompt(prompt),
                     environment,
                     cwd,
                 )

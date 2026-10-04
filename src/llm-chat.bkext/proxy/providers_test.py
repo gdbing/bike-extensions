@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from providers import (
     AnthropicProvider,
+    ClaudeCLICompatibility,
     ClaudeSubscriptionProvider,
     ClaudeCLIError,
     OpenAICodexProvider,
@@ -274,6 +275,11 @@ class FakeClaudeCLIClient:
 
 
 class ClaudeSubscriptionProviderTests(unittest.TestCase):
+    def setUp(self) -> None:
+        compatibility = patch("providers.claude_cli_compatibility.ensure")
+        self.ensure_compatible = compatibility.start()
+        self.addCleanup(compatibility.stop)
+
     def test_does_not_require_api_key(self) -> None:
         self.assertFalse(ClaudeSubscriptionProvider().requires_api_key)
 
@@ -354,6 +360,11 @@ class ClaudeSubscriptionProviderTests(unittest.TestCase):
             "ANTHROPIC_API_KEY": "api-key-that-must-not-be-used",
             "ANTHROPIC_AUTH_TOKEN": "api-token-that-must-not-be-used",
             "CLAUDE_CODE_USE_BEDROCK": "1",
+            "CLAUDE_CODE_USE_GATEWAY": "1",
+            "ANTHROPIC_UNIX_SOCKET": "/tmp/api.sock",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL": "some-other-model",
+            "AWS_BEARER_TOKEN_BEDROCK": "bedrock-token",
+            "CLAUDE_CODE_OAUTH_TOKEN": "subscription-token",
             "CLAUDE_CODE_EFFORT_LEVEL": "low",
             "MAX_THINKING_TOKENS": "999",
         }
@@ -366,7 +377,15 @@ class ClaudeSubscriptionProviderTests(unittest.TestCase):
         self.assertEqual(high["CLAUDE_CODE_EFFORT_LEVEL"], "high")
         self.assertNotIn("ANTHROPIC_API_KEY", high)
         self.assertNotIn("ANTHROPIC_AUTH_TOKEN", high)
-        self.assertNotIn("CLAUDE_CODE_USE_BEDROCK", high)
+        for key in (
+            "CLAUDE_CODE_USE_BEDROCK",
+            "CLAUDE_CODE_USE_GATEWAY",
+            "ANTHROPIC_UNIX_SOCKET",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL",
+            "AWS_BEARER_TOKEN_BEDROCK",
+        ):
+            self.assertNotIn(key, high)
+        self.assertEqual(high["CLAUDE_CODE_OAUTH_TOKEN"], "subscription-token")
         self.assertNotIn("MAX_THINKING_TOKENS", high)
         self.assertEqual(high["DISABLE_AUTO_COMPACT"], "1")
         self.assertEqual(off["MAX_THINKING_TOKENS"], "0")
@@ -433,6 +452,34 @@ class ClaudeSubscriptionProviderTests(unittest.TestCase):
         self.assertFalse(os.path.exists(client.cwd))
         self.assertEqual(client.command[client.command.index("--model") + 1], "sonnet")
         self.assertEqual(client.environment["CLAUDE_CODE_EFFORT_LEVEL"], "high")
+        self.ensure_compatible.assert_called_once()
+
+    def test_escapes_leading_slash_so_cli_does_not_answer_it_as_a_command(self) -> None:
+        self.assertEqual(ClaudeSubscriptionProvider._cli_prompt("/compact"), " /compact")
+        self.assertEqual(ClaudeSubscriptionProvider._cli_prompt("a /b"), "a /b")
+        client = FakeClaudeCLIClient(events=[
+            {"type": "result", "subtype": "success", "is_error": False, "result": "ok"},
+        ])
+        sessions, lock = create_codex_session()
+        with patch("providers.ClaudeCLIClient", side_effect=client.attach):
+            ClaudeSubscriptionProvider().stream(
+                "test-session", [{"role": "user", "content": "/help me understand X"}],
+                None, "haiku", 4096, None, "none", False, sessions, lock,
+            )
+        self.assertEqual(client.prompt, " /help me understand X")
+        self.assertEqual(sessions["test-session"]["chunks"], ["ok"])
+
+    def test_failed_compatibility_check_blocks_request(self) -> None:
+        self.ensure_compatible.side_effect = ClaudeCLIError("history import check failed")
+        sessions, lock = create_codex_session()
+        with patch("providers.ClaudeCLIClient") as factory:
+            ClaudeSubscriptionProvider().stream(
+                "test-session", [{"role": "user", "content": "Hello"}],
+                None, "haiku", 4096, None, "none", False, sessions, lock,
+            )
+        factory.assert_not_called()
+        self.assertEqual(sessions["test-session"]["error"], "history import check failed")
+        self.assertTrue(sessions["test-session"]["done"])
 
     def test_reports_cli_result_error(self) -> None:
         client = FakeClaudeCLIClient(events=[{
@@ -481,6 +528,34 @@ class ClaudeSubscriptionProviderTests(unittest.TestCase):
         self.assertTrue(sessions["test-session"]["done"])
         self.assertTrue(client.closed)
         self.assertFalse(os.path.exists(client.cwd))
+
+
+class ClaudeCLICompatibilityTests(unittest.TestCase):
+    def test_checks_once_per_installed_build(self) -> None:
+        compatibility = ClaudeCLICompatibility()
+        provider = ClaudeSubscriptionProvider()
+        builds = [("/cli/2.1.288/claude", 1, 10)] * 2 + [("/cli/2.1.289/claude", 2, 10)]
+        with patch.object(ClaudeCLICompatibility, "_installed_build", side_effect=builds), \
+                patch("providers.history_import_problem", return_value=None) as check:
+            for _ in builds:
+                compatibility.ensure(provider)
+        self.assertEqual(check.call_count, 2)
+
+    def test_failure_is_reported_and_rechecked_next_time(self) -> None:
+        compatibility = ClaudeCLICompatibility()
+        provider = ClaudeSubscriptionProvider()
+        with patch.object(ClaudeCLICompatibility, "_installed_build", return_value=("/cli/claude", 1, 10)), \
+                patch("providers.history_import_problem", side_effect=["history roles changed", None]) as check:
+            with self.assertRaisesRegex(ClaudeCLIError, "history roles changed"):
+                compatibility.ensure(provider)
+            compatibility.ensure(provider)
+            compatibility.ensure(provider)
+        self.assertEqual(check.call_count, 2)
+
+    def test_missing_cli_is_reported(self) -> None:
+        with patch("providers.shutil.which", return_value=None), \
+                self.assertRaisesRegex(ClaudeCLIError, "not found"):
+            ClaudeCLICompatibility().ensure(ClaudeSubscriptionProvider())
 
 
 class OpenRouterProviderTests(unittest.TestCase):
