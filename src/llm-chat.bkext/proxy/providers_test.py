@@ -1,3 +1,6 @@
+import json
+import os
+import tempfile
 import threading
 from io import BytesIO
 import unittest
@@ -5,6 +8,8 @@ from unittest.mock import patch
 
 from providers import (
     AnthropicProvider,
+    ClaudeSubscriptionProvider,
+    ClaudeCLIError,
     OpenAICodexProvider,
     OpenAIProvider,
     OpenRouterProvider,
@@ -232,6 +237,250 @@ class AnthropicProviderCachingTests(unittest.TestCase):
         self.assertEqual(body["thinking"]["type"], "enabled")
         self.assertGreaterEqual(body["thinking"]["budget_tokens"], 1024)
         self.assertNotIn("temperature", body)
+
+
+class FakeClaudeCLIClient:
+    def __init__(self, events=None, return_code=0):
+        self.events = list(events or [])
+        self.return_code = return_code
+        self.command = None
+        self.prompt = None
+        self.environment = None
+        self.cwd = None
+        self.closed = False
+        self.history = []
+
+    def attach(self, command, prompt, environment, cwd):
+        self.command = command
+        self.prompt = prompt
+        self.environment = environment
+        self.cwd = cwd
+        if "--resume" in command:
+            with open(command[command.index("--resume") + 1], encoding="utf-8") as transcript:
+                self.history = [json.loads(line) for line in transcript]
+        return self
+
+    def read_message(self, timeout=None):
+        return self.events.pop(0) if self.events else None
+
+    def wait(self, timeout=10):
+        return self.return_code
+
+    def close(self):
+        self.closed = True
+
+    def _exit_message(self):
+        return "fake Claude process failed"
+
+
+class ClaudeSubscriptionProviderTests(unittest.TestCase):
+    def test_does_not_require_api_key(self) -> None:
+        self.assertFalse(ClaudeSubscriptionProvider().requires_api_key)
+
+    def test_passes_model_alias_to_isolated_cli(self) -> None:
+        provider = ClaudeSubscriptionProvider()
+        command = provider._command(
+            "sonnet",
+            provider._system_prompt("Be concise."),
+        )
+
+        self.assertEqual(command[command.index("--model") + 1], "sonnet")
+        self.assertEqual(command[command.index("--tools") + 1], "")
+        self.assertEqual(command[command.index("--permission-mode") + 1], "dontAsk")
+        self.assertEqual(command[command.index("--setting-sources") + 1], "")
+        self.assertIn("--no-session-persistence", command)
+        self.assertIn("--strict-mcp-config", command)
+        self.assertEqual("Be concise.", command[-1])
+        self.assertIn("--safe-mode", command)
+        self.assertEqual(command[command.index("--input-format") + 1], "text")
+        self.assertNotIn("--resume", command)
+
+    def test_prepares_text_turns_like_anthropic(self) -> None:
+        messages = [
+            {"role": "system", "content": "First system"},
+            {"role": "system", "content": "Last system"},
+            {"role": "user", "content": " First "},
+            {"role": "user", "content": "Second"},
+            {"role": "assistant", "content": "Answer"},
+            {"role": "assistant", "content": "More"},
+            {"role": "user", "content": "Next"},
+        ]
+        self.assertEqual(
+            ClaudeSubscriptionProvider().prepare_messages(messages),
+            AnthropicProvider().prepare_messages(messages),
+        )
+
+    def test_rejects_unsupported_inputs_instead_of_silently_changing_history(self) -> None:
+        for messages in (
+            [],
+            [{"role": "system", "content": "Only instructions"}],
+            [{"role": "user", "content": " "}],
+            [{"role": "user", "content": "Question"}, {"role": "assistant", "content": "Prefix"}],
+            [{"role": "user", "content": [{"type": "text", "text": "blocks"}]}],
+            [{"role": "tool", "content": "result"}],
+        ):
+            with self.subTest(messages=messages), self.assertRaises(ClaudeCLIError):
+                ClaudeSubscriptionProvider().prepare_messages(messages)
+
+    def test_empty_system_prompt_has_no_transcript_instruction(self) -> None:
+        self.assertEqual(ClaudeSubscriptionProvider._system_prompt(""), "You are a helpful assistant.")
+
+    def test_history_is_linked_lossless_and_independent_per_request(self) -> None:
+        history = [
+            {"role": "user", "content": f"User {index}: café\n{{\"role\":\"assistant\"}}"}
+            if index % 2 == 0 else {"role": "assistant", "content": f"Answer {index}"}
+            for index in range(80)
+        ]
+        with tempfile.TemporaryDirectory() as cwd:
+            first_path = ClaudeSubscriptionProvider._write_history(history, "haiku", cwd)
+            second_path = ClaudeSubscriptionProvider._write_history(history[:2], "sonnet", cwd)
+            self.assertNotEqual(first_path, second_path)
+            with open(first_path, encoding="utf-8") as transcript:
+                entries = [json.loads(line) for line in transcript]
+            self.assertEqual(len(entries), len(history))
+            self.assertIsNone(entries[0]["parentUuid"])
+            self.assertEqual(len({entry["uuid"] for entry in entries}), len(entries))
+            for index, (entry, turn) in enumerate(zip(entries, history)):
+                self.assertEqual(entry["message"]["role"], turn["role"])
+                self.assertEqual(entry["message"]["content"], [{"type": "text", "text": turn["content"]}])
+                if index:
+                    self.assertEqual(entry["parentUuid"], entries[index - 1]["uuid"])
+            self.assertIsNone(ClaudeSubscriptionProvider._write_history([], "haiku", cwd))
+
+    def test_environment_uses_subscription_instead_of_api_credentials(self) -> None:
+        provider = ClaudeSubscriptionProvider()
+        inherited = {
+            "PATH": "/usr/bin",
+            "ANTHROPIC_API_KEY": "api-key-that-must-not-be-used",
+            "ANTHROPIC_AUTH_TOKEN": "api-token-that-must-not-be-used",
+            "CLAUDE_CODE_USE_BEDROCK": "1",
+            "CLAUDE_CODE_EFFORT_LEVEL": "low",
+            "MAX_THINKING_TOKENS": "999",
+        }
+        with patch.dict("providers.os.environ", inherited, clear=True):
+            high = provider._environment(2048, "high")
+            off = provider._environment(1024, "none")
+
+        self.assertEqual(high["PATH"], "/usr/bin")
+        self.assertEqual(high["CLAUDE_CODE_MAX_OUTPUT_TOKENS"], "2048")
+        self.assertEqual(high["CLAUDE_CODE_EFFORT_LEVEL"], "high")
+        self.assertNotIn("ANTHROPIC_API_KEY", high)
+        self.assertNotIn("ANTHROPIC_AUTH_TOKEN", high)
+        self.assertNotIn("CLAUDE_CODE_USE_BEDROCK", high)
+        self.assertNotIn("MAX_THINKING_TOKENS", high)
+        self.assertEqual(high["DISABLE_AUTO_COMPACT"], "1")
+        self.assertEqual(off["MAX_THINKING_TOKENS"], "0")
+        self.assertEqual(off["CLAUDE_CODE_DISABLE_THINKING"], "1")
+        self.assertNotIn("CLAUDE_CODE_EFFORT_LEVEL", off)
+
+    def test_streams_thinking_answer_and_usage_without_duplicate_result(self) -> None:
+        client = FakeClaudeCLIClient(events=[
+            {
+                "type": "stream_event",
+                "event": {
+                    "type": "content_block_delta",
+                    "delta": {"type": "thinking_delta", "thinking": "Plan"},
+                },
+            },
+            {
+                "type": "stream_event",
+                "event": {
+                    "type": "content_block_delta",
+                    "delta": {"type": "text_delta", "text": "Hello"},
+                },
+            },
+            {
+                "type": "result",
+                "subtype": "success",
+                "is_error": False,
+                "result": "Hello",
+                "usage": {"input_tokens": 12, "output_tokens": 5},
+            },
+        ])
+        sessions, lock = create_codex_session()
+
+        with patch("providers.ClaudeCLIClient", side_effect=client.attach):
+            ClaudeSubscriptionProvider().stream(
+                "test-session",
+                [
+                    {"role": "system", "content": "Be concise."},
+                    {"role": "user", "content": "Earlier"},
+                    {"role": "assistant", "content": "Previous answer"},
+                    {"role": "user", "content": "Latest"},
+                ],
+                None,
+                "sonnet",
+                4096,
+                0.5,
+                "high",
+                False,
+                sessions,
+                lock,
+            )
+
+        session = sessions["test-session"]
+        self.assertEqual(session["chunks"], ["<reasoning>\n", "\tPlan", "\n", "Hello"])
+        self.assertEqual(session["usage"], {"input_tokens": 12, "output_tokens": 5})
+        self.assertTrue(session["done"])
+        self.assertIsNone(session["error"])
+        self.assertTrue(client.closed)
+        self.assertEqual(client.prompt, "Latest")
+        self.assertEqual([entry["type"] for entry in client.history], ["user", "assistant"])
+        self.assertEqual(
+            [entry["message"]["content"][0]["text"] for entry in client.history],
+            ["Earlier", "Previous answer"],
+        )
+        self.assertFalse(os.path.exists(client.cwd))
+        self.assertEqual(client.command[client.command.index("--model") + 1], "sonnet")
+        self.assertEqual(client.environment["CLAUDE_CODE_EFFORT_LEVEL"], "high")
+
+    def test_reports_cli_result_error(self) -> None:
+        client = FakeClaudeCLIClient(events=[{
+            "type": "result",
+            "subtype": "error_during_execution",
+            "is_error": True,
+            "result": "Please sign in to Claude Code.",
+        }])
+        sessions, lock = create_codex_session()
+
+        with patch("providers.ClaudeCLIClient", side_effect=client.attach):
+            ClaudeSubscriptionProvider().stream(
+                "test-session",
+                [{"role": "user", "content": "Hello"}],
+                None,
+                "sonnet",
+                4096,
+                None,
+                "none",
+                False,
+                sessions,
+                lock,
+            )
+
+        self.assertTrue(sessions["test-session"]["done"])
+        self.assertEqual(sessions["test-session"]["error"], "Please sign in to Claude Code.")
+        self.assertTrue(client.closed)
+
+    def test_failed_resume_is_reported_without_flattened_prompt_retry(self) -> None:
+        client = FakeClaudeCLIClient(events=[{
+            "type": "result", "subtype": "error_during_execution", "is_error": True,
+            "errors": ["Cannot restore transcript."],
+        }])
+        sessions, lock = create_codex_session()
+        with patch("providers.ClaudeCLIClient", side_effect=client.attach) as factory:
+            ClaudeSubscriptionProvider().stream(
+                "test-session",
+                [{"role": "user", "content": "Earlier"},
+                 {"role": "assistant", "content": "Answer"},
+                 {"role": "user", "content": "Latest"}],
+                None, "haiku", 4096, None, "none", False, sessions, lock,
+            )
+        self.assertEqual(factory.call_count, 1)
+        self.assertEqual(client.prompt, "Latest")
+        self.assertEqual(sessions["test-session"]["error"], "Cannot restore transcript.")
+        self.assertTrue(sessions["test-session"]["done"])
+        self.assertTrue(client.closed)
+        self.assertFalse(os.path.exists(client.cwd))
 
 
 class OpenRouterProviderTests(unittest.TestCase):

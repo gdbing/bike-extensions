@@ -36,7 +36,12 @@ type SettingsToAppMessage =
   | { type: 'llm-settings:update'; patch: SettingsPatch }
   | { type: 'llm-settings:api-key:update'; provider: ProviderName; value: string | null }
 
-type ProviderName = 'anthropic' | 'openai' | 'openai-codex' | 'openrouter'
+type ProviderName =
+  | 'anthropic'
+  | 'claude'
+  | 'openai'
+  | 'openai-codex'
+  | 'openrouter'
 
 const MASKED_API_KEY_VALUE = '*'.repeat(60)
 

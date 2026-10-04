@@ -22,6 +22,7 @@ const CONFIG: ExtensionConfig = {
   models: [
     { name: 'claude-haiku-4-5', provider: 'anthropic' },
     { name: 'claude-sonnet-4-5', provider: 'anthropic' },
+    { name: 'sonnet', provider: 'claude' },
     { name: 'gpt-5.5', provider: 'openai-codex' },
     { name: 'gpt-5.2', provider: 'openai' },
     { name: 'moonshotai/kimi-k2.6', provider: 'openrouter' }
@@ -51,6 +52,7 @@ test('reads configured provider API key statuses from Bike Keychain', () => {
 
   try {
     assert.equal(readProviderApiKey('anthropic'), 'sk-ant-test')
+    assert.equal(readProviderApiKey('claude'), undefined)
     assert.equal(readProviderApiKey('openai-codex'), undefined)
     assert.deepEqual(readProviderApiKeyStatuses(CONFIG), [
       { provider: 'anthropic', label: 'Anthropic', configured: true },

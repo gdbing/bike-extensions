@@ -8,6 +8,7 @@ const MODEL_DEFINITIONS: ModelDefinition[] = [
   { name: 'claude-haiku-4-5', provider: 'anthropic' },
   { name: 'claude-sonnet-4-5', provider: 'anthropic' },
   { name: 'claude-opus-4-5', provider: 'anthropic' },
+  { name: 'sonnet', provider: 'claude' },
   { name: 'gpt-5.5', provider: 'openai-codex' },
   { name: 'gpt-5.2', provider: 'openai' },
   { name: 'gpt-5-mini', provider: 'openai' }
@@ -102,7 +103,7 @@ test('config overrides model and adds other params with latest precedence', () =
   assert.deepEqual(result.errors, [])
 })
 
-test('first match wins for ambiguous model inputs', () => {
+test('exact Claude alias wins over earlier fuzzy API model matches', () => {
   const { root, byKey } = buildOutline([
     {
       text: '<model>',
@@ -121,9 +122,9 @@ test('first match wins for ambiguous model inputs', () => {
 
   const result = parseConversationSettings(root as any, stopRow as any, MODEL_DEFINITIONS)
 
-  assert.equal(result.model, 'claude-sonnet-4-5')
+  assert.equal(result.model, 'sonnet')
   assert.equal(result.modelMarker, 'sonnet')
-  assert.equal(result.provider, 'anthropic')
+  assert.equal(result.provider, 'claude')
   assert.deepEqual(result.errors, [])
 })
 
@@ -253,8 +254,8 @@ test('parses model and config markers under heading containers', () => {
 
   const result = parseConversationSettings(root as any, stopRow as any, MODEL_DEFINITIONS)
 
-  assert.equal(result.model, 'claude-sonnet-4-5')
-  assert.equal(result.provider, 'anthropic')
+  assert.equal(result.model, 'sonnet')
+  assert.equal(result.provider, 'claude')
   assert.equal(result.maxTokens, 321)
   assert.equal(result.temperature, 0.7)
   assert.deepEqual(result.errors, [])

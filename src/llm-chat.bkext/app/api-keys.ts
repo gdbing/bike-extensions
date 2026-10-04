@@ -7,7 +7,7 @@ const API_KEY_PROVIDER_LABELS: Record<ApiKeyProviderName, string> = {
   openrouter: 'OpenRouter'
 }
 
-type ApiKeyProviderName = Exclude<ProviderName, 'openai-codex'>
+type ApiKeyProviderName = Exclude<ProviderName, 'claude' | 'openai-codex'>
 
 export function providerUsesApiKey(provider: ProviderName | undefined): provider is ApiKeyProviderName {
   return provider === 'anthropic' || provider === 'openai' || provider === 'openrouter'

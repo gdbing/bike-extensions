@@ -14,6 +14,26 @@ codex login
 
 The local proxy starts [`codex app-server`](https://learn.chatgpt.com/docs/app-server) for each request. The Codex CLI owns authentication and token refresh; LLM Chat does not read `~/.codex/auth.json` or call ChatGPT's internal backend routes. No API key is required for models configured with `"provider": "openai-codex"`.
 
+For the `claude` provider, install Claude Code and sign in interactively with the Claude account whose subscription you want to use:
+
+```bash
+claude
+```
+
+Choose `haiku`, `sonnet`, `opus`, or `fable` in Bike Settings. The local proxy runs `claude -p` for each request, while the installed CLI owns authentication and token refresh. LLM Chat does not read or copy Claude credentials. It removes Anthropic API-key and cloud-provider variables from the child process so an inherited API configuration cannot silently turn a subscription request into API billing.
+
+The Claude process runs in a private temporary directory, with tools, MCP servers, skills, user/project customizations, and ongoing session persistence disabled. Admin-managed policy can still apply. Each request rebuilds prior outline turns as a temporary native Claude transcript and resumes it with only the latest user message. The transcript is removed at request completion, including on errors; existing Claude sessions are not changed. Edits, branches, and model switches therefore use the current outline, not stale session history.
+
+This uses Claude Code's internal JSONL transcript format and resume-by-file behavior, verified with CLI **2.1.288**. It is a compatibility adapter, not a stable Anthropic Messages API: CLI updates may require changes. It also depends on Anthropic continuing to permit plan-backed `claude -p` use. No API key is required for models configured with `"provider": "claude"`.
+
+Differences from the `anthropic` API-key provider:
+
+- User and assistant text history retains real message roles. System instructions are passed without an added transcript-continuation instruction; an absent system prompt uses “You are a helpful assistant.” to avoid Claude Code's default coding prompt.
+- Claude Code still adds agent identity, billing metadata, and context reminders such as environment, model, and date. Exact request contents are not identical to the direct API.
+- Only text conversations ending in a user message are supported. Assistant prefilling and non-text content are rejected rather than silently rewritten or dropped.
+- Temperature and the API prompt-cache toggle are unavailable through this interface. Claude Code controls caching and model-specific thinking behavior; output limits and reasoning preferences use its CLI environment settings.
+- Automatic compaction is disabled to avoid silently summarizing outline history. Overlong requests can fail instead; CLI/backend context limits still apply.
+
 For API-key providers, the extension can store keys in Bike's macOS Keychain namespace:
 
 1. Open **Bike > Settings > Extensions > LLM Chat**.
@@ -84,7 +104,7 @@ python3 server.py
 Bike Settings exposes user preferences for:
 - default model
 - reasoning level (`none`, `medium`, `high`, or `extra high`)
-- max tokens (API-key providers; Codex app-server does not expose a per-turn output-token limit)
+- max tokens (API-key providers and Claude subscription; Codex app-server does not expose a per-turn output-token limit)
 - default system message
 - provider API keys, stored in Bike's macOS Keychain namespace
 - whether errors are inserted into the outline
@@ -187,7 +207,7 @@ After pressing `Shift+Cmd+L`, a model-named block will be added with the respons
 ### Outline Config Markers
 
 - `<model>`: first non-empty line under the marker is matched (case-insensitive) against the ordered `models` list in `config.json`. The first match wins; unknown models raise errors. The provider is selected automatically from the matched model (or constrained by `<config>` `provider` if set).
-- `<config>`: conversation marker with `key: value` lines (simple scalars). Allowed keys: `model` (exact string), `provider` (from the configured `models` list), `maxTokens` (positive number), `temperature` (0–2), `reasoningEffort` (`none`/`medium`/`high`/`xhigh` for the four settings, or legacy `low` for the provider's low level when available). `maxTokens` and `temperature` apply to API-key providers; Codex app-server does not expose either as a per-turn setting. Unknown keys or invalid values raise errors.
+- `<config>`: conversation marker with `key: value` lines (simple scalars). Allowed keys: `model` (exact string), `provider` (from the configured `models` list), `maxTokens` (positive number), `temperature` (0–2), `reasoningEffort` (`none`/`medium`/`high`/`xhigh` for the four settings, or legacy `low` for the provider's low level when available). `maxTokens` applies to API-key providers and Claude subscription. `temperature` applies only to API-key providers. Codex app-server does not expose either as a per-turn setting. Unknown keys or invalid values raise errors.
 - Multiple markers are merged in document order; later values win. Markers after the cursor row are ignored.
 - Fuzzy model matching: `<model>` also supports substring matching (e.g., `sonnet` matches `claude-sonnet-4-5`) and in-order token matching (e.g., `sonnet 4.5` matches `claude-sonnet-4-5`).
 
@@ -204,10 +224,10 @@ After pressing `Shift+Cmd+L`, a model-named block will be added with the respons
 ## Architecture
 
 ```
-┌─────────────┐      ┌─────────────┐      ┌─────────────┐
-│    Bike     │ poll │   Python    │stream│ Provider API│
-│  Extension  │<────>│   Server    │<────>│  or Codex   │
-└─────────────┘      └─────────────┘      └─────────────┘
+┌─────────────┐      ┌─────────────┐      ┌──────────────┐
+│    Bike     │ poll │   Python    │stream│ Provider API │
+│  Extension  │<────>│   Server    │<────>│ or local CLI │
+└─────────────┘      └─────────────┘      └──────────────┘
                      localhost:3033
 ```
 
@@ -217,6 +237,14 @@ The extension parses the document and sends messages to the server. The server:
 - Streams responses back to the extension
 
 For `openai-codex`, the server uses the official `codex app-server` stdio JSON-RPC interface. It initializes a connection, validates the configured model with `model/list`, starts an ephemeral read-only thread, injects prior outline messages, starts a turn, and forwards final-answer deltas. Codex authentication and subscription access remain owned by the installed CLI.
+
+For `claude`, the server writes linked native user/assistant history entries to a private temporary JSONL file and passes it to `claude -p --resume <path>`. Only the final user message goes to stdin; the JSON transcript is never placed in prompt text. First-turn requests do not need a transcript. The process uses safe mode and no tools, forwards text and thinking deltas, and leaves subscription authentication entirely to Claude Code. Resume errors are surfaced without falling back to flattened history.
+
+The opt-in wire test runs the installed CLI against a localhost fake Messages API using only synthetic conversations and a dummy API key. It checks actual outgoing role boundaries, edited/long histories, first turns, and streaming output. It does not test subscription-specific server behavior or consume subscription quota. Re-run it after upgrading Claude Code:
+
+```bash
+LLM_CHAT_TEST_CLAUDE_CLI=1 uv run --offline --no-project --no-managed-python python3 -m unittest discover -s src/llm-chat.bkext/proxy -p 'claude_wire_test.py'
+```
 
 The server is intentionally local-only: its configured host must be `127.0.0.1` or `localhost`, and it does not enable browser CORS. It is designed for Bike on the same machine, not as a network service.
 

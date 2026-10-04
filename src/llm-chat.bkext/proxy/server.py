@@ -31,7 +31,13 @@ sessions_lock = threading.Lock()
 api_key_cache = {}
 
 CONFIG_PATH = Path(__file__).resolve().parent.parent / "config.json"
-SUPPORTED_PROVIDERS = {"anthropic", "openai", "openai-codex", "openrouter"}
+SUPPORTED_PROVIDERS = {
+    "anthropic",
+    "claude",
+    "openai",
+    "openai-codex",
+    "openrouter",
+}
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost"}
 MAX_REQUEST_BODY_BYTES = 1_000_000
 MESSAGE_ROLES = {"assistant", "system", "user"}

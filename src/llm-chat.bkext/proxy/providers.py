@@ -1,11 +1,15 @@
 import json
+import os
 import queue
 import subprocess
 import tempfile
 import threading
 import time
 from collections import deque
+from contextlib import ExitStack
+from datetime import datetime, timezone
 from typing import Deque, Dict, Iterator, List, Optional, Union
+from uuid import uuid4
 from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -38,6 +42,116 @@ class StreamProtocolError(Exception):
 
 class CodexAppServerError(Exception):
     pass
+
+
+class ClaudeCLIError(Exception):
+    pass
+
+
+class ClaudeCLIClient:
+    """Run one isolated `claude -p` request and expose its JSONL messages."""
+
+    def __init__(
+        self,
+        command: List[str],
+        prompt: str,
+        environment: Dict[str, str],
+        cwd: str,
+    ) -> None:
+        try:
+            self.process = subprocess.Popen(
+                command,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+                cwd=cwd,
+                env=environment,
+            )
+        except FileNotFoundError as error:
+            raise ClaudeCLIError(
+                "Claude Code CLI was not found. Install Claude Code, then run `claude` "
+                "and sign in with the Claude subscription you want to use."
+            ) from error
+
+        if self.process.stdin is None or self.process.stdout is None or self.process.stderr is None:
+            self.close()
+            raise ClaudeCLIError("Could not open stdio pipes for `claude -p`.")
+
+        self._messages: queue.Queue[Optional[str]] = queue.Queue()
+        self._stderr: Deque[str] = deque(maxlen=40)
+        self._stdout_thread = threading.Thread(target=self._read_stdout, daemon=True)
+        self._stderr_thread = threading.Thread(target=self._read_stderr, daemon=True)
+        self._stdout_thread.start()
+        self._stderr_thread.start()
+
+        try:
+            self.process.stdin.write(prompt)
+            self.process.stdin.close()
+        except (BrokenPipeError, OSError) as error:
+            self.close()
+            raise ClaudeCLIError(self._exit_message()) from error
+
+    def _read_stdout(self) -> None:
+        assert self.process.stdout is not None
+        for line in self.process.stdout:
+            self._messages.put(line)
+        self._messages.put(None)
+
+    def _read_stderr(self) -> None:
+        assert self.process.stderr is not None
+        for line in self.process.stderr:
+            self._stderr.append(line.rstrip())
+
+    def read_message(
+        self,
+        timeout: float = CODEX_APP_SERVER_TIMEOUT_SECONDS,
+    ) -> Optional[Dict[str, object]]:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                line = self._messages.get(timeout=max(0.01, deadline - time.monotonic()))
+            except queue.Empty as error:
+                raise ClaudeCLIError("Timed out waiting for `claude -p`.") from error
+            if line is None:
+                return None
+            if not line.strip():
+                continue
+            try:
+                message = json.loads(line)
+            except json.JSONDecodeError as error:
+                raise ClaudeCLIError("`claude -p` emitted invalid JSON.") from error
+            if not isinstance(message, dict):
+                raise ClaudeCLIError("`claude -p` emitted a non-object message.")
+            return message
+
+    def wait(self, timeout: float = 10) -> int:
+        try:
+            return self.process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired as error:
+            raise ClaudeCLIError("`claude -p` did not exit after completing its response.") from error
+
+    def close(self) -> None:
+        process = getattr(self, "process", None)
+        if process is None or process.poll() is not None:
+            return
+        try:
+            if process.stdin and not process.stdin.closed:
+                process.stdin.close()
+            process.terminate()
+            process.wait(timeout=2)
+        except (OSError, subprocess.TimeoutExpired):
+            process.kill()
+            process.wait(timeout=2)
+
+    def _exit_message(self) -> str:
+        detail = "\n".join(self._stderr).strip()
+        message = (
+            "`claude -p` exited unexpectedly. Run `claude` and confirm that your "
+            "Claude subscription is signed in."
+        )
+        return f"{message}\n{detail}" if detail else message
 
 
 class CodexAppServerClient:
@@ -572,6 +686,252 @@ class AnthropicProvider(Provider):
         except Exception as e:
             set_session_value(sessions, session_id, sessions_lock, "error", str(e))
         finally:
+            set_session_value(sessions, session_id, sessions_lock, "done", True)
+
+
+class ClaudeSubscriptionProvider(Provider):
+    name = "claude"
+    requires_api_key = False
+
+    _CREDENTIAL_ENVIRONMENT_KEYS = (
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_PROFILE",
+        "ANTHROPIC_BASE_URL",
+        "ANTHROPIC_ORGANIZATION_ID",
+        "ANTHROPIC_WORKSPACE_ID",
+        "ANTHROPIC_FEDERATION_RULE_ID",
+        "ANTHROPIC_MODEL",
+        "ANTHROPIC_AWS_API_KEY",
+        "ANTHROPIC_FOUNDRY_API_KEY",
+        "ANTHROPIC_FOUNDRY_AUTH_TOKEN",
+        "AWS_BEARER_TOKEN_BEDROCK",
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_USE_FOUNDRY",
+        "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+    )
+
+    def prepare_messages(self, messages: List[Message]) -> Dict[str, Union[str, List[Message]]]:
+        for message in messages:
+            if message.get("role") not in ("system", "user", "assistant"):
+                raise ClaudeCLIError("Claude subscription supports only system, user, and assistant messages.")
+            if not isinstance(message.get("content"), str):
+                raise ClaudeCLIError("Claude subscription currently supports only text messages.")
+        prepared = AnthropicProvider().prepare_messages(messages)
+        conversation = prepared["conversation"]
+        if not conversation:
+            raise ClaudeCLIError("No conversation messages were provided to Claude.")
+        if conversation[-1]["role"] != "user":
+            raise ClaudeCLIError(
+                "Claude subscription requires a final user message; assistant prefilling is not supported."
+            )
+        return prepared
+
+    @staticmethod
+    def _system_prompt(user_prompt: str) -> str:
+        # An empty CLI system prompt would enable Claude Code's default coding prompt.
+        return user_prompt.strip() or "You are a helpful assistant."
+
+    @staticmethod
+    def _write_history(history: List[Message], model: str, cwd: str) -> Optional[str]:
+        """Import outline turns through Claude's internal JSONL resume format.
+
+        This compatibility boundary is covered by the opt-in real-CLI wire test.
+        Never fall back to flattening history into a user prompt if resume fails.
+        """
+        if not history:
+            return None
+        session_id = str(uuid4())
+        transcript_path = os.path.join(cwd, f"{session_id}.jsonl")
+        parent_uuid = None
+        timestamp = datetime.now(timezone.utc).isoformat()
+        with open(transcript_path, "x", encoding="utf-8") as transcript:
+            for turn in history:
+                message_uuid = str(uuid4())
+                role = turn["role"]
+                message = {"role": role, "content": [{"type": "text", "text": turn["content"]}]}
+                if role == "assistant":
+                    message.update({
+                        "id": f"msg_{uuid4().hex}", "type": "message", "model": model,
+                        "stop_reason": "end_turn", "stop_sequence": None,
+                        "usage": {"input_tokens": 0, "output_tokens": 0},
+                    })
+                entry = {
+                    "type": role, "message": message, "uuid": message_uuid,
+                    "parentUuid": parent_uuid, "sessionId": session_id, "cwd": cwd,
+                    "timestamp": timestamp, "isSidechain": False, "userType": "external",
+                }
+                transcript.write(json.dumps(entry, ensure_ascii=False) + "\n")
+                parent_uuid = message_uuid
+        return transcript_path
+
+    @classmethod
+    def _environment(cls, max_tokens: int, reasoning_effort: Optional[str]) -> Dict[str, str]:
+        environment = dict(os.environ)
+        for key in cls._CREDENTIAL_ENVIRONMENT_KEYS:
+            environment.pop(key, None)
+
+        environment.update({
+            "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(max_tokens),
+            "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
+            "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+            "CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS": "1",
+            "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+            "CLAUDE_CODE_DISABLE_CRON": "1",
+            "CLAUDE_CODE_SKIP_PROMPT_HISTORY": "1",
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+            "DISABLE_AUTOUPDATER": "1",
+            "DISABLE_AUTO_COMPACT": "1",
+        })
+        environment.pop("CLAUDE_CODE_EFFORT_LEVEL", None)
+        environment.pop("MAX_THINKING_TOKENS", None)
+        environment.pop("CLAUDE_CODE_DISABLE_THINKING", None)
+        if reasoning_effort == "none":
+            environment["MAX_THINKING_TOKENS"] = "0"
+            environment["CLAUDE_CODE_DISABLE_THINKING"] = "1"
+        elif reasoning_effort:
+            environment["CLAUDE_CODE_EFFORT_LEVEL"] = reasoning_effort
+        return environment
+
+    @staticmethod
+    def _command(model: str, system_prompt: str, transcript_path: Optional[str] = None) -> List[str]:
+        command = [
+            "claude",
+            "-p",
+            "--output-format", "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--input-format", "text",
+            "--model", model,
+            "--tools", "",
+            "--permission-mode", "dontAsk",
+            "--no-session-persistence",
+            "--strict-mcp-config",
+            "--setting-sources", "",
+            "--disable-slash-commands",
+            "--no-chrome",
+            "--safe-mode",
+            "--system-prompt", system_prompt,
+        ]
+        if transcript_path is not None:
+            command.extend(["--resume", transcript_path])
+        return command
+
+    @staticmethod
+    def _result_error(event: Dict[str, object]) -> str:
+        errors = event.get("errors")
+        if isinstance(errors, list):
+            messages = [message for message in errors if isinstance(message, str) and message]
+            if messages:
+                return "\n".join(messages)
+        error = event.get("error")
+        if isinstance(error, dict):
+            message = error.get("message")
+            if isinstance(message, str) and message:
+                return message
+        if isinstance(error, str) and error:
+            return error
+        result = event.get("result")
+        if isinstance(result, str) and result:
+            return result
+        subtype = event.get("subtype")
+        if isinstance(subtype, str) and subtype:
+            return f"Claude request failed ({subtype})."
+        return "Claude request failed."
+
+    def stream(
+        self,
+        session_id: str,
+        messages: List[Message],
+        _api_key: Optional[str],
+        model: str,
+        max_tokens: int,
+        _temperature: Optional[float],
+        reasoning_effort: Optional[str],
+        _anthropic_prompt_caching: bool,
+        sessions,
+        sessions_lock,
+    ) -> None:
+        client: Optional[ClaudeCLIClient] = None
+        try:
+            prepared = self.prepare_messages(messages)
+            user_system_prompt = prepared["system"]
+            conversation = prepared["conversation"]
+            assert isinstance(user_system_prompt, str)
+            assert isinstance(conversation, list)
+
+            system_prompt = self._system_prompt(user_system_prompt)
+            prompt = conversation[-1]["content"]
+            assert isinstance(prompt, str)
+            environment = self._environment(max_tokens, reasoning_effort)
+            writer = OutlineResponseWriter(sessions, session_id, sessions_lock)
+            streamed_answer = False
+            saw_result = False
+
+            with tempfile.TemporaryDirectory(prefix="bike-llm-chat-claude-") as cwd, ExitStack() as cleanup:
+                transcript_path = self._write_history(conversation[:-1], model, cwd)
+                client = ClaudeCLIClient(
+                    self._command(model, system_prompt, transcript_path),
+                    prompt,
+                    environment,
+                    cwd,
+                )
+                cleanup.callback(client.close)
+                while True:
+                    event = client.read_message()
+                    if event is None:
+                        break
+
+                    event_type = event.get("type")
+                    if event_type == "stream_event":
+                        stream_event = event.get("event")
+                        if not isinstance(stream_event, dict):
+                            continue
+                        if stream_event.get("type") != "content_block_delta":
+                            continue
+                        delta = stream_event.get("delta")
+                        if not isinstance(delta, dict):
+                            continue
+                        delta_type = delta.get("type")
+                        if delta_type == "text_delta":
+                            text = delta.get("text")
+                            if not isinstance(text, str):
+                                raise ClaudeCLIError("Claude text delta must be a string.")
+                            writer.add_answer(text)
+                            streamed_answer = streamed_answer or bool(text)
+                        elif delta_type == "thinking_delta":
+                            thinking = delta.get("thinking")
+                            if not isinstance(thinking, str):
+                                raise ClaudeCLIError("Claude thinking delta must be a string.")
+                            writer.add_reasoning(thinking)
+                    elif event_type == "result":
+                        saw_result = True
+                        usage = event.get("usage")
+                        update_session_usage(sessions, session_id, sessions_lock, usage)
+                        subtype = event.get("subtype")
+                        if event.get("is_error") is True or (
+                            isinstance(subtype, str) and subtype != "success"
+                        ):
+                            raise ClaudeCLIError(self._result_error(event))
+                        if not streamed_answer:
+                            result = event.get("result")
+                            if isinstance(result, str):
+                                writer.add_answer(result)
+                        break
+
+                return_code = client.wait()
+                if return_code != 0:
+                    raise ClaudeCLIError(client._exit_message())
+                if not saw_result:
+                    raise ClaudeCLIError("Claude stream ended before a result event.")
+
+            set_session_value(sessions, session_id, sessions_lock, "done", True)
+        except Exception as error:
+            set_session_error(sessions, session_id, sessions_lock, str(error))
+        finally:
+            if client is not None:
+                client.close()
             set_session_value(sessions, session_id, sessions_lock, "done", True)
 
 
@@ -1182,6 +1542,7 @@ class OpenAICodexProvider(Provider):
 
 providers = {
     "anthropic": AnthropicProvider(),
+    "claude": ClaudeSubscriptionProvider(),
     "openai": OpenAIProvider(),
     "openai-codex": OpenAICodexProvider(),
     "openrouter": OpenRouterProvider(),

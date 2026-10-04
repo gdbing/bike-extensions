@@ -8,11 +8,17 @@ export interface ModelDefinition {
   provider: ProviderName
 }
 
-export type ProviderName = 'anthropic' | 'openai' | 'openai-codex' | 'openrouter'
+export type ProviderName =
+  | 'anthropic'
+  | 'claude'
+  | 'openai'
+  | 'openai-codex'
+  | 'openrouter'
 export type ReasoningEffort = 'none' | 'low' | 'medium' | 'high' | 'xhigh'
 
 const PROVIDER_NAMES = new Set<ProviderName>([
   'anthropic',
+  'claude',
   'openai',
   'openai-codex',
   'openrouter'

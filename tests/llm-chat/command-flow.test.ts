@@ -211,6 +211,7 @@ test('runs core outline chat loop with real parser settings and response inserti
       models: [
         { name: 'claude-haiku-4-5', provider: 'anthropic' },
         { name: 'claude-sonnet-4-5', provider: 'anthropic' },
+        { name: 'sonnet', provider: 'claude' },
         { name: 'moonshotai/kimi-k2-0905', provider: 'openrouter' }
       ]
     } as any),
@@ -240,8 +241,8 @@ test('runs core outline chat loop with real parser settings and response inserti
     { role: 'system', content: 'Speak like a pirate.\n' },
     { role: 'user', content: 'List two foods.\n' }
   ])
-  assert.equal(seenOptions?.model, 'claude-sonnet-4-5')
-  assert.equal(seenOptions?.provider, 'anthropic')
+  assert.equal(seenOptions?.model, 'sonnet')
+  assert.equal(seenOptions?.provider, 'claude')
 
   const rootRows = outline.root.children
   assert.equal(rootRows.length, 5)
