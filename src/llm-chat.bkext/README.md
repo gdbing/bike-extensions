@@ -129,6 +129,7 @@ The extension applies an editor style modifier that colors LLM Chat marker rows 
 
 3. Press `Shift+Cmd+L` to send (or run **LLM Chat: Send** from the command palette)
    - Tip: `Cmd+U` runs **LLM Chat: Insert User** to wrap the current selection in a `<user>` marker.
+   - Tip: `Cmd+Shift+U` runs **LLM Chat: Insert Tag** to wrap the current selection in an empty `<>` tag, with the caret between the brackets so you can type the tag name.
 
 The response will stream under a model marker (for example, `<sonnet>` if `<model>` is set to `sonnet`, or the exact model name when using defaults/config). The new marker is inserted beside the current conversation unit in the same root or heading container.
 

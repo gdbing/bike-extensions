@@ -30,6 +30,7 @@ async function main(): Promise<void> {
   await import('./inline-opener.test')
   await import('./inline-resolver.test')
   await import('./inline-path.test')
+  await import('./insert-tag-marker.test')
   await import('./insert-user-marker.test')
   await import('./marker-attributes.test')
   await import('./message-parser.test')

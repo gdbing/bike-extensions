@@ -13,6 +13,7 @@ import { applyDefaultSystemMessage } from './system-message'
 import { runChatCommand, getResponseMarkerText } from './chat-command'
 import { openInlineDocumentsIfNeeded } from './inline-opener'
 import { insertUserMarker } from './insert-user-marker'
+import { insertTagMarker } from './insert-tag-marker'
 import { registerSettings } from './settings-controller'
 
 // Unique instance ID for debugging
@@ -74,6 +75,15 @@ function insertUserMarkerCommand(context: CommandContext): boolean {
   return insertUserMarker(editor, selection)
 }
 
+function insertTagMarkerCommand(context: CommandContext): boolean {
+  const editor = context.editor
+  if (!editor) return false
+
+  const selection = context.selection ?? editor.selection
+  if (!selection) return false
+  return insertTagMarker(editor, selection)
+}
+
 export async function activate(context: AppExtensionContext) {
   console.log(`LLM Chat: Activated (instance ${INSTANCE_ID})`)
   canOpenURL = context.permissions.contains('openURL')
@@ -107,7 +117,8 @@ export async function activate(context: AppExtensionContext) {
   bike.commands.addCommands({
     commands: {
       'llm-chat:send': sendMessageCommand,
-      'llm-chat:insert-user': insertUserMarkerCommand
+      'llm-chat:insert-user': insertUserMarkerCommand,
+      'llm-chat:insert-tag': insertTagMarkerCommand
     }
   })
 
@@ -116,7 +127,8 @@ export async function activate(context: AppExtensionContext) {
     keymap: 'text-mode',
     keybindings: {
       'cmd-shift-l': 'llm-chat:send',
-      'cmd-u': 'llm-chat:insert-user'
+      'cmd-u': 'llm-chat:insert-user',
+      'cmd-shift-u': 'llm-chat:insert-tag'
     },
     priority: 100
   })
@@ -125,7 +137,8 @@ export async function activate(context: AppExtensionContext) {
     keymap: 'block-mode',
     keybindings: {
       'cmd-shift-l': 'llm-chat:send',
-      'cmd-u': 'llm-chat:insert-user'
+      'cmd-u': 'llm-chat:insert-user',
+      'cmd-shift-u': 'llm-chat:insert-tag'
     },
     priority: 100
   })
