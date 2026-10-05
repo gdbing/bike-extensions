@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict'
 import { ChatCommandContext, ChatCommandDependencies, getResponseMarkerText, runChatCommand } from '../../src/llm-chat.bkext/app/chat-command'
 import { parseMessages } from '../../src/llm-chat.bkext/app/message-parser'
-import { parseConversationSettings } from '../../src/llm-chat.bkext/app/settings-parser'
 import { applyDefaultSystemMessage } from '../../src/llm-chat.bkext/app/system-message'
-import type { StreamOptions } from '../../src/llm-chat.bkext/app/providers/types'
 import { streamResponseToOutline } from '../../src/llm-chat.bkext/app/response-inserter'
 import { buildOutline } from './outline-builder'
 import { FakeOutline, FakeRow, createRow } from './response-outline'
@@ -51,7 +49,6 @@ function makeDeps(overrides: Partial<ChatCommandDependencies> = {}): ChatCommand
     getConfig: () => DEFAULT_CONFIG as any,
     openInlineDocumentsIfNeeded: async () => {},
     parseMessages: () => [],
-    parseConversationSettings: () => ({ errors: [] }),
     applyDefaultSystemMessage: (messages) => messages,
     streamCompletion: async function* () {
       yield ''
@@ -62,38 +59,12 @@ function makeDeps(overrides: Partial<ChatCommandDependencies> = {}): ChatCommand
   }
 }
 
-test('reports settings errors in the status bar and skips streaming', async () => {
-  const statusMessages: string[] = []
-  const context = makeContext(statusMessages)
-  let streamCalled = false
-
-  const deps = makeDeps({
-    parseMessages: () => [{ role: 'user', content: 'Hi\n' }],
-    parseConversationSettings: () => ({ errors: ['Bad config'] }),
-    streamCompletion: () => {
-      streamCalled = true
-      return (async function* () {
-        yield ''
-      })()
-    },
-    streamResponseToOutline: async () => {
-      streamCalled = true
-    }
-  })
-
-  await runChatCommand(context, deps)
-
-  assert.deepEqual(statusMessages, ['LLM Chat: Bad config'])
-  assert.equal(streamCalled, false)
-})
-
 test('reports when no messages are found', async () => {
   const statusMessages: string[] = []
   const context = makeContext(statusMessages)
 
   const deps = makeDeps({
-    parseMessages: () => [],
-    parseConversationSettings: () => ({ errors: [] })
+    parseMessages: () => []
   })
 
   await runChatCommand(context, deps)
@@ -108,8 +79,7 @@ test('reports when no user message exists', async () => {
   const context = makeContext(statusMessages)
 
   const deps = makeDeps({
-    parseMessages: () => [{ role: 'assistant', content: 'Hi\n' }],
-    parseConversationSettings: () => ({ errors: [] })
+    parseMessages: () => [{ role: 'assistant', content: 'Hi\n' }]
   })
 
   await runChatCommand(context, deps)
@@ -122,7 +92,6 @@ test('reports streaming failures in the status bar', async () => {
   const context = makeContext(statusMessages)
   const deps = makeDeps({
     parseMessages: () => [{ role: 'user', content: 'Hi\n' }],
-    parseConversationSettings: () => ({ errors: [] }),
     streamResponseToOutline: async () => {
       throw new Error('Provider unavailable')
     }
@@ -133,24 +102,15 @@ test('reports streaming failures in the status bar', async () => {
   assert.deepEqual(statusMessages, ['LLM Chat: Provider unavailable'])
 })
 
-test('streams responses with resolved marker text and request options', async () => {
+test('labels the response with the configured model', async () => {
   const context = makeContext()
   let markerText: string | undefined
-  let seenOptions: StreamOptions | undefined
+  let streamArguments: unknown[] | undefined
 
   const deps = makeDeps({
     parseMessages: () => [{ role: 'user', content: 'Hi\n' }],
-    parseConversationSettings: () => ({
-      errors: [],
-      modelMarker: 'sonnet',
-      model: 'claude-sonnet-4-5',
-      provider: 'anthropic',
-      maxTokens: 512,
-      temperature: 0.7,
-      reasoningEffort: 'low'
-    }),
-    streamCompletion: (_messages, options = {}) => {
-      seenOptions = options
+    streamCompletion: (...args) => {
+      streamArguments = args
       return (async function* () {
         yield 'Done'
       })()
@@ -165,20 +125,13 @@ test('streams responses with resolved marker text and request options', async ()
 
   await runChatCommand(context, deps)
 
-  assert.equal(markerText, '<sonnet>')
-  assert.equal(seenOptions?.model, 'claude-sonnet-4-5')
-  assert.equal(seenOptions?.maxTokens, 512)
-  assert.equal(seenOptions?.temperature, 0.7)
-  assert.equal(seenOptions?.provider, 'anthropic')
-  assert.equal(seenOptions?.reasoningEffort, 'low')
+  assert.equal(markerText, '<claude-haiku-4-5>')
+  assert.deepEqual(streamArguments, [[{ role: 'user', content: 'Hi\n' }]])
 })
 
-test('runs core outline chat loop with real parser settings and response insertion', async () => {
+test('runs core outline chat loop with real parser and response insertion', async () => {
   const systemRow = createRow('<system>')
   systemRow.children.push(createRow('Speak like a pirate.', systemRow))
-
-  const modelRow = createRow('<model>')
-  modelRow.children.push(createRow('sonnet', modelRow))
 
   const userRow = createRow('<user>')
   const cursorRow = createRow('List two foods.', userRow)
@@ -187,7 +140,7 @@ test('runs core outline chat loop with real parser settings and response inserti
   const trailingRow = createRow('<user>')
   trailingRow.children.push(createRow('Future prompt', trailingRow))
 
-  const outline = new FakeOutline([systemRow, modelRow, userRow, trailingRow])
+  const outline = new FakeOutline([systemRow, userRow, trailingRow])
   hydrateTraversal(outline.root)
 
   const context: ChatCommandContext = {
@@ -198,7 +151,6 @@ test('runs core outline chat loop with real parser settings and response inserti
 
   const seenOpenInlineCalls: Array<{ row: FakeRow; originUrl: string | null }> = []
   let seenMessages: Array<{ role: string; content: string }> | undefined
-  let seenOptions: StreamOptions | undefined
 
   const deps = makeDeps({
     getConfig: () => ({
@@ -207,23 +159,15 @@ test('runs core outline chat loop with real parser settings and response inserti
         model: 'claude-haiku-4-5',
         maxTokens: 4096
       },
-      defaultSystemMessage: 'Default system should not be used.',
-      models: [
-        { name: 'claude-haiku-4-5', provider: 'anthropic' },
-        { name: 'claude-sonnet-4-5', provider: 'anthropic' },
-        { name: 'sonnet', provider: 'claude' },
-        { name: 'moonshotai/kimi-k2-0905', provider: 'openrouter' }
-      ]
+      defaultSystemMessage: 'Default system should not be used.'
     } as any),
     openInlineDocumentsIfNeeded: async (_editor, row, originUrl) => {
       seenOpenInlineCalls.push({ row: row as any, originUrl })
     },
     parseMessages,
-    parseConversationSettings,
     applyDefaultSystemMessage,
-    streamCompletion: (messages, options = {}) => {
+    streamCompletion: (messages) => {
       seenMessages = messages as Array<{ role: string; content: string }>
-      seenOptions = options
       return (async function* () {
         yield 'Aye.\n'
         yield '- Tuna\n- Mahi mahi'
@@ -241,19 +185,16 @@ test('runs core outline chat loop with real parser settings and response inserti
     { role: 'system', content: 'Speak like a pirate.\n' },
     { role: 'user', content: 'List two foods.\n' }
   ])
-  assert.equal(seenOptions?.model, 'sonnet')
-  assert.equal(seenOptions?.provider, 'claude')
 
   const rootRows = outline.root.children
-  assert.equal(rootRows.length, 5)
+  assert.equal(rootRows.length, 4)
   assert.equal(rootRows[0].text.string, '<system>')
-  assert.equal(rootRows[1].text.string, '<model>')
-  assert.equal(rootRows[2].text.string, '<user>')
-  assert.equal(rootRows[3].text.string, '<sonnet>')
-  assert.equal(rootRows[4].text.string, '<user>')
-  assert.equal(rootRows[2].children[0].text.string, 'List two foods.')
+  assert.equal(rootRows[1].text.string, '<user>')
+  assert.equal(rootRows[2].text.string, '<claude-haiku-4-5>')
+  assert.equal(rootRows[3].text.string, '<user>')
+  assert.equal(rootRows[1].children[0].text.string, 'List two foods.')
 
-  const responseRows = rootRows[3].children
+  const responseRows = rootRows[2].children
   assert.equal(responseRows.length, 3)
   assert.equal(responseRows[0].text.string, 'Aye.')
   assert.equal(responseRows[1].type, 'unordered')

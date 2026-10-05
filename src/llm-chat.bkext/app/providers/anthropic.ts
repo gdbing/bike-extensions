@@ -1,7 +1,7 @@
-import type { ModelDefinition } from '../config'
+import type { ModelDefinition, ProviderName } from '../config'
 import { getChatEndpoint, getChunksEndpoint, getConfig, getHealthEndpoint } from '../config'
 import { readProviderApiKey } from '../api-keys'
-import { Message, StreamOptions } from './types'
+import { Message } from './types'
 
 export class HttpError extends Error {
   constructor(
@@ -54,8 +54,7 @@ async function buildHttpError(response: Response): Promise<HttpError> {
 }
 
 export async function* streamCompletion(
-  messages: Message[],
-  options: StreamOptions = {}
+  messages: Message[]
 ): AsyncGenerator<string, void, unknown> {
   const config = getConfig()
   const pollIntervalMs = config.pollingIntervalMs
@@ -73,12 +72,11 @@ export async function* streamCompletion(
     )
   }
 
-  const model = options.model ?? config.requestDefaults.model
-  const maxTokens = options.maxTokens ?? config.requestDefaults.maxTokens
-  const temperature = options.temperature
-  const provider = options.provider ?? resolveProviderForModel(model, config.models)
-  const apiKey = options.apiKey ?? readProviderApiKey(provider)
-  const reasoningEffort = options.reasoningEffort ?? config.requestDefaults.reasoningEffort ?? 'none'
+  const model = config.requestDefaults.model
+  const maxTokens = config.requestDefaults.maxTokens
+  const provider = resolveProviderForModel(model, config.models)
+  const apiKey = readProviderApiKey(provider)
+  const reasoningEffort = config.requestDefaults.reasoningEffort ?? 'none'
 
   // Start chat session
   const startPayload: Record<string, unknown> = {
@@ -91,10 +89,6 @@ export async function* streamCompletion(
 
   if (typeof maxTokens === 'number') {
     startPayload['maxTokens'] = maxTokens
-  }
-
-  if (typeof temperature === 'number') {
-    startPayload['temperature'] = temperature
   }
 
   if (provider) {
@@ -153,7 +147,7 @@ export async function* streamCompletion(
 function resolveProviderForModel(
   model: string | undefined,
   modelDefinitions: ModelDefinition[]
-): StreamOptions['provider'] | undefined {
+): ProviderName | undefined {
   if (!model) return undefined
   const match = modelDefinitions.find(definition => definition.name === model)
   return match?.provider

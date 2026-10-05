@@ -32,7 +32,7 @@ Differences from the `anthropic` API-key provider:
 - Claude Code still adds agent identity, billing metadata, and context reminders such as environment, model, and date. Exact request contents are not identical to the direct API.
 - A final user message that starts with `/` is sent with one leading space. Otherwise Claude Code treats it as a slash command and answers it without calling the model.
 - Only text conversations ending in a user message are supported. Assistant prefilling and non-text content are rejected rather than silently rewritten or dropped.
-- Temperature and the API prompt-cache toggle are unavailable through this interface. Claude Code controls caching and model-specific thinking behavior; output limits and reasoning preferences use its CLI environment settings.
+- The API prompt-cache toggle is unavailable through this interface. Claude Code controls caching and model-specific thinking behavior; output limits and reasoning preferences use its CLI environment settings.
 - Automatic compaction is disabled to avoid silently summarizing outline history. Overlong requests can fail instead; CLI/backend context limits still apply.
 
 For API-key providers, the extension can store keys in Bike's macOS Keychain namespace:
@@ -112,7 +112,7 @@ Bike Settings exposes user preferences for:
 
 Non-secret values are stored in Bike defaults and override the app-side defaults from `src/llm-chat.bkext/config.json`. Clearing a non-secret Bike setting falls back to `config.json`.
 
-The reasoning level defaults to `none`. The four settings select the first, second, third, and fourth levels a model offers, from least to most thinking. If the model offers fewer than four levels, higher settings repeat its highest level; levels beyond the fourth are ignored. A supported off setting counts as the first level. For example, OpenAI GPT-5.2 offers `none`, `low`, `medium`, `high`, and `xhigh`, so the four settings send `none`, `low`, `medium`, and `high`. DeepSeek V4 Pro offers off, `high`, and `xhigh`, so the settings send off, `high`, `xhigh`, and `xhigh`. Models that require thinking, such as Claude Fable 5.1, start at their lowest thinking level. An outline `<config>` value overrides this preference for that conversation.
+The reasoning level defaults to `none`. The four settings select the first, second, third, and fourth levels a model offers, from least to most thinking. If the model offers fewer than four levels, higher settings repeat its highest level; levels beyond the fourth are ignored. A supported off setting counts as the first level. For example, OpenAI GPT-5.2 offers `none`, `low`, `medium`, `high`, and `xhigh`, so the four settings send `none`, `low`, `medium`, and `high`. DeepSeek V4 Pro offers off, `high`, and `xhigh`, so the settings send off, `high`, `xhigh`, and `xhigh`. Models that require thinking, such as Claude Fable 5.1, start at their lowest thinking level.
 
 For OpenRouter, the proxy reads the model's reasoning capabilities and caches them for one hour. If that lookup fails, it uses known levels for selected configured models and otherwise passes the requested level through to OpenRouter.
 
@@ -152,7 +152,7 @@ The extension applies an editor style modifier that colors LLM Chat marker rows 
    - Tip: `Cmd+U` runs **LLM Chat: Insert User** to wrap the current selection in a `<user>` marker.
    - Tip: `Cmd+Shift+U` runs **LLM Chat: Insert Tag** to wrap the current selection in an empty `<>` tag, with the caret between the brackets so you can type the tag name.
 
-The response will stream under a model marker (for example, `<sonnet>` if `<model>` is set to `sonnet`, or the exact model name when using defaults/config). The new marker is inserted beside the current conversation unit in the same root or heading container.
+The response will stream under a marker named for the model chosen in Settings (for example, `<claude-haiku-4-5>`). The new marker is inserted beside the current conversation unit in the same root or heading container.
 
 ### Conversation Structure
 
@@ -197,30 +197,13 @@ After pressing `Shift+Cmd+L`, a model-named block will be added with the respons
 ### Message Parser Rules
 
 - Markers must be direct children of the document root or a heading-only container and match `<name>`.
-- `<user>` → user role, `<system>` → system role; `<inline>`, `<model>`, and `<config>` markers are ignored; any other marker → assistant role.
+- `<user>` → user role, `<system>` → system role; `<inline>` markers include another document's messages; any other marker → assistant role.
 - Only content nested under a marker is included; note rows and their descendants are skipped.
 - Special row types are converted to Markdown (`#` headings, `>` quotes, ordered/unordered/task lists, fenced code blocks).
 - Rich text attributes are converted to inline Markdown (`*italic*`, `**bold**`, `` `code` ``, `~~strikethrough~~`, `[links](url)`); highlights are ignored.
 - Parsing stops after the marker that contains the cursor row.
 - Tags are indented `<name>` rows inside a message; they emit open/close tags and de-indent their contents.
 - `<inline>` markers follow the same conversation-container rule. Their children list file URLs (or document display names). If a file URL or relative filename is provided, LLM Chat attempts to open it (requires `openURL` permission) before parsing; relative filenames resolve against the current document's folder, and nested inlines resolve relative to their own documents. Inline resolution follows link attributes first, then visible text, and cycles are errors.
-
-### Outline Config Markers
-
-- `<model>`: first non-empty line under the marker is matched (case-insensitive) against the ordered `models` list in `config.json`. The first match wins; unknown models raise errors. The provider is selected automatically from the matched model (or constrained by `<config>` `provider` if set).
-- `<config>`: conversation marker with `key: value` lines (simple scalars). Allowed keys: `model` (exact string), `provider` (from the configured `models` list), `maxTokens` (positive number), `temperature` (0–2), `reasoningEffort` (`none`/`medium`/`high`/`xhigh` for the four settings, or legacy `low` for the provider's low level when available). `maxTokens` applies to API-key providers and Claude subscription. `temperature` applies only to API-key providers. Codex app-server does not expose either as a per-turn setting. Unknown keys or invalid values raise errors.
-- Multiple markers are merged in document order; later values win. Markers after the cursor row are ignored.
-- Fuzzy model matching: `<model>` also supports substring matching (e.g., `sonnet-4` matches `claude-sonnet-4-5`) and in-order token matching (e.g., `sonnet 4.5` matches `claude-sonnet-4-5`). Exact names win first, so `haiku`, `sonnet`, `opus`, and `fable` select the `claude` subscription provider, not the `anthropic` API provider.
-
-### Provider Resolution
-
-- Preferred path: use `<model>` so the extension resolves both model and provider from `config.json`.
-- If you use `<config> model: ...`, that value is treated as an exact model string and does **not** auto-derive provider in the extension.
-- In that case, if `<config> provider: ...` is omitted, the proxy falls back to heuristics:
-  - contains `claude` / `haiku` / `sonnet` / `opus` → `anthropic`
-  - contains `gpt` / `o1` → `openai`
-  - otherwise → `anthropic`
-- For OpenRouter models (for example `deepseek/...`, `google/...`), set `<config> provider: openrouter` (or use `<model>` matching against `config.json`) to avoid misrouting.
 
 ## Architecture
 
@@ -258,7 +241,7 @@ This polling design exists because the Bike extension runtime did not expose `Re
 
 ## API (local server)
 
-- **POST** `/chat` — body: `{ messages, model?, maxTokens?, temperature?, provider?, reasoningEffort?, anthropicPromptCaching? }` → `{ sessionId }`
+- **POST** `/chat` — body: `{ messages, model?, maxTokens?, provider?, reasoningEffort?, anthropicPromptCaching? }` → `{ sessionId }`. Without `provider`, the model's provider is looked up in the `config.json` `models` list; unlisted models are rejected.
 - **GET** `/chunks/{sessionId}` — returns `{ chunks: string[], done: boolean, error: string | null, usage: object | null }`
 
 ## Testing

@@ -1,8 +1,7 @@
 import type { Outline, OutlineEditor, Row, Selection } from 'bike/app'
 import type { ExtensionConfig } from './config'
 import type { InlineResolver } from './inline-resolver'
-import type { Message, StreamOptions } from './providers/types'
-import type { ConversationSettings } from './settings-parser'
+import type { Message } from './providers/types'
 
 const ERROR_STATUS_TIMEOUT_MS = 8_000
 
@@ -27,29 +26,21 @@ export type ChatCommandDependencies = {
   ) => Promise<void>
   getInlineResolver?: () => InlineResolver
   parseMessages: (root: Row, stopRow: Row, options: ParseMessagesOptions) => Message[]
-  parseConversationSettings: (root: Row, stopRow: Row) => ConversationSettings
   applyDefaultSystemMessage: (messages: Message[], defaultSystemMessage?: string) => Message[]
-  streamCompletion: (messages: Message[], options?: StreamOptions) => AsyncGenerator<string, void, unknown>
+  streamCompletion: (messages: Message[]) => AsyncGenerator<string, void, unknown>
   streamResponseToOutline: (
     outline: Outline,
     afterRow: Row,
     tokenGenerator: AsyncGenerator<string, void, unknown>,
     markerText?: string
   ) => Promise<void>
-  getResponseMarkerText: (settings: ConversationSettings, defaultModel?: string) => string
+  getResponseMarkerText: (model?: string) => string
 }
 
-export function getResponseMarkerText(
-  settings: ConversationSettings,
-  defaultModel?: string
-): string {
-  const rawName =
-    settings.modelMarker ??
-    settings.model ??
-    defaultModel
-  if (!rawName) return '<assistant>'
+export function getResponseMarkerText(model?: string): string {
+  if (!model) return '<assistant>'
 
-  const trimmed = rawName.trim()
+  const trimmed = model.trim()
   const match = trimmed.match(/^<([^>]+)>$/)
   const name = match ? match[1] : trimmed
   return `<${name}>`
@@ -79,15 +70,6 @@ export async function runChatCommand(
       inlineResolver,
       inlineBaseUrl: originDocumentFileUrl
     })
-    const settings = deps.parseConversationSettings(editor.outline.root, selection.row)
-
-    if (settings.errors.length > 0) {
-      const message = settings.errors.join('\n')
-      console.warn(`LLM Chat: ${message}`)
-      reportError(message)
-      return
-    }
-
     if (messages.length === 0) {
       const message = 'No messages found. Add <user> or <system> markers.'
       console.warn(`LLM Chat: ${message}`)
@@ -105,15 +87,9 @@ export async function runChatCommand(
       return
     }
 
-    const tokenGenerator = deps.streamCompletion(messages, {
-      model: settings.model,
-      maxTokens: settings.maxTokens,
-      temperature: settings.temperature,
-      provider: settings.provider,
-      reasoningEffort: settings.reasoningEffort
-    })
+    const tokenGenerator = deps.streamCompletion(messages)
 
-    const markerText = deps.getResponseMarkerText(settings, config.requestDefaults.model)
+    const markerText = deps.getResponseMarkerText(config.requestDefaults.model)
     await deps.streamResponseToOutline(editor.outline, selection.row, tokenGenerator, markerText)
   } catch (error) {
     console.error('LLM Chat error:', error)

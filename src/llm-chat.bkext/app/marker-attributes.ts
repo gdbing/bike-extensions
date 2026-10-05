@@ -6,7 +6,7 @@ import {
 
 export const MARKER_ATTRIBUTE = 'llm-marker'
 
-const NON_MESSAGE_MARKERS = new Set(['inline', 'model', 'config'])
+const NON_MESSAGE_MARKERS = new Set(['inline'])
 
 function markerAttributeValue(markerName: string): string {
   if (markerName === 'user' || markerName === 'system') {

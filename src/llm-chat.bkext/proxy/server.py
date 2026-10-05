@@ -280,10 +280,6 @@ def normalize_chat_request(body: dict) -> dict:
     if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens <= 0:
         raise RequestError("maxTokens must be a positive integer")
 
-    temperature = body.get("temperature")
-    if temperature is not None and not _is_number(temperature):
-        raise RequestError("temperature must be a number")
-
     reasoning_effort = body.get("reasoningEffort", REQUEST_DEFAULTS.get("reasoningEffort", "none"))
     if not isinstance(reasoning_effort, str):
         raise RequestError("reasoningEffort must be a string")
@@ -293,6 +289,7 @@ def normalize_chat_request(body: dict) -> dict:
     provider_name = body.get("provider")
     if provider_name is not None and not _is_non_empty_string(provider_name):
         raise RequestError("provider must be a non-empty string")
+    provider_name = provider_name.strip() if provider_name is not None else get_provider_for_model(model.strip())
 
     prompt_caching = body.get("anthropicPromptCaching", False)
     if not isinstance(prompt_caching, bool):
@@ -306,27 +303,19 @@ def normalize_chat_request(body: dict) -> dict:
         "messages": messages,
         "model": model.strip(),
         "max_tokens": max_tokens,
-        "temperature": float(temperature) if temperature is not None else None,
         "reasoning_effort": reasoning_effort.lower(),
-        "provider_name": provider_name.strip() if provider_name is not None else None,
+        "provider_name": provider_name,
         "anthropic_prompt_caching": prompt_caching,
         "api_key": get_request_api_key(body),
     }
 
 
 def get_provider_for_model(model: str) -> str:
-    """Determine the provider based on the configured model registry."""
-    model_lower = model.lower()
-    configured_provider = MODEL_PROVIDERS.get(model_lower)
-    if configured_provider:
-        return configured_provider
-
-    if "claude" in model_lower or "haiku" in model_lower or "sonnet" in model_lower or "opus" in model_lower:
-        return "anthropic"
-    elif "gpt" in model_lower or "o1" in model_lower:
-        return "openai"
-    # Default to anthropic
-    return "anthropic"
+    """Look up a model's provider in the config.json models list."""
+    provider = MODEL_PROVIDERS.get(model.lower())
+    if provider is None:
+        raise RequestError(f"Unknown model {model!r}: add it to the models list in config.json")
+    return provider
 
 
 class ProxyHandler(BaseHTTPRequestHandler):
@@ -377,11 +366,10 @@ class ProxyHandler(BaseHTTPRequestHandler):
             messages = request["messages"]
             model = request["model"]
             max_tokens = request["max_tokens"]
-            temperature = request["temperature"]
             reasoning_effort = request["reasoning_effort"]
 
             # Determine provider and get API key
-            provider_name = request["provider_name"] or get_provider_for_model(model)
+            provider_name = request["provider_name"]
             provider = select_provider(provider_name)
             if not provider:
                 self.send_json({"error": f"No provider registered for {provider_name}"}, 400)
@@ -428,7 +416,6 @@ class ProxyHandler(BaseHTTPRequestHandler):
                     api_key,
                     model,
                     max_tokens,
-                    temperature,
                     reasoning_effort,
                     anthropic_prompt_caching,
                     sessions,

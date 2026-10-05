@@ -4,6 +4,7 @@ import json
 import unittest
 
 from server import (
+    CONFIG,
     MAX_REQUEST_BODY_BYTES,
     ProxyHandler,
     RequestError,
@@ -69,7 +70,6 @@ class ChatRequestValidationTests(unittest.TestCase):
             ],
             "model": " test-model ",
             "maxTokens": 100,
-            "temperature": 0.5,
             "provider": "anthropic",
             "reasoningEffort": "HIGH",
             "anthropicPromptCaching": True,
@@ -79,11 +79,19 @@ class ChatRequestValidationTests(unittest.TestCase):
         self.assertEqual(request["messages"], [{"role": "user", "content": "Hello"}])
         self.assertEqual(request["model"], "test-model")
         self.assertEqual(request["max_tokens"], 100)
-        self.assertEqual(request["temperature"], 0.5)
         self.assertEqual(request["provider_name"], "anthropic")
         self.assertEqual(request["reasoning_effort"], "high")
         self.assertTrue(request["anthropic_prompt_caching"])
         self.assertEqual(request["api_key"], "secret")
+
+    def test_resolves_provider_from_configured_models(self) -> None:
+        model = CONFIG["models"][-1]
+        request = normalize_chat_request({
+            "messages": [{"role": "user", "content": "Hello"}],
+            "model": model["name"].upper(),
+        })
+
+        self.assertEqual(request["provider_name"], model["provider"])
 
     def test_rejects_invalid_field_types(self) -> None:
         cases = [
@@ -92,7 +100,7 @@ class ChatRequestValidationTests(unittest.TestCase):
             ({"messages": [{"role": "tool", "content": "hello"}]}, "role must be"),
             ({"messages": [{"role": "user", "content": 1}]}, "content must be a string"),
             ({"messages": [{"role": "user", "content": "hello"}], "maxTokens": True}, "maxTokens"),
-            ({"messages": [{"role": "user", "content": "hello"}], "temperature": "hot"}, "temperature"),
+            ({"messages": [{"role": "user", "content": "hello"}], "model": "unlisted-model"}, "Unknown model"),
             ({"messages": [{"role": "user", "content": "hello"}], "provider": []}, "provider"),
             ({"messages": [{"role": "user", "content": "hello"}], "apiKey": 123}, "apiKey"),
         ]

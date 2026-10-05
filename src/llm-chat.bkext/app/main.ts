@@ -2,7 +2,6 @@ import { AppExtensionContext, CommandContext, OutlineEditor, Row, URL } from 'bi
 import { getConfig } from './config'
 import type { InlineResolver } from './inline-resolver'
 import { parseMessages } from './message-parser'
-import { parseConversationSettings } from './settings-parser'
 import { streamCompletion } from './providers/anthropic'
 import { streamResponseToOutline } from './response-inserter'
 import {
@@ -51,7 +50,6 @@ async function sendMessageCommandAsync(context: CommandContext): Promise<void> {
       }),
     getInlineResolver: () => createInlineResolver(),
     parseMessages,
-    parseConversationSettings,
     applyDefaultSystemMessage,
     streamCompletion,
     streamResponseToOutline,

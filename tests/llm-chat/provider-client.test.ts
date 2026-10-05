@@ -3,9 +3,20 @@ import { getBundledConfig } from '../../src/llm-chat.bkext/app/config'
 import { streamCompletion } from '../../src/llm-chat.bkext/app/providers/anthropic'
 import { test } from './test-harness'
 
-test('streamCompletion posts the resolved provider request to the proxy', async () => {
+test('streamCompletion posts the request from user settings and Keychain to the proxy', async () => {
   const originalFetch = globalThis.fetch
+  const originalBike = (globalThis as typeof globalThis & { bike?: unknown }).bike
   const requests: Array<{ url: string; init?: RequestInit }> = []
+  const settings: Record<string, unknown> = {
+    defaultModel: 'claude-sonnet-4-5',
+    maxTokens: 512,
+    reasoningEffort: 'high'
+  }
+
+  ;(globalThis as typeof globalThis & { bike?: unknown }).bike = {
+    defaults: { get: (key: string) => settings[key] },
+    keychain: { get: (key: string) => key === 'api-key:anthropic' ? 'sk-ant-bike' : undefined }
+  }
 
   globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
     const url = String(input)
@@ -39,25 +50,17 @@ test('streamCompletion posts the resolved provider request to the proxy', async 
   try {
     const chunks: string[] = []
     for await (const chunk of streamCompletion(
-      [
-        { role: 'system', content: 'Speak like a pirate.\n' },
-        { role: 'user', content: 'Hello\n' }
-      ],
-      {
-        model: 'claude-sonnet-4-5',
-        maxTokens: 512,
-        temperature: 0.4,
-        provider: 'anthropic',
-        apiKey: 'sk-ant-bike',
-        reasoningEffort: 'low'
-      }
-    )) {
+[
+      { role: 'system', content: 'Speak like a pirate.\n' },
+      { role: 'user', content: 'Hello\n' }
+    ])) {
       chunks.push(chunk)
     }
 
     assert.deepEqual(chunks, ['Done'])
   } finally {
     globalThis.fetch = originalFetch
+    ;(globalThis as typeof globalThis & { bike?: unknown }).bike = originalBike
   }
 
   const chatRequest = requests.find(request => request.url.endsWith('/chat'))
@@ -71,11 +74,10 @@ test('streamCompletion posts the resolved provider request to the proxy', async 
     ],
     model: 'claude-sonnet-4-5',
     maxTokens: 512,
-    temperature: 0.4,
     provider: 'anthropic',
     anthropicPromptCaching: true,
     apiKey: 'sk-ant-bike',
-    reasoningEffort: 'low'
+    reasoningEffort: 'high'
   })
 })
 

@@ -515,7 +515,6 @@ class Provider:
         api_key: Optional[str],
         model: str,
         max_tokens: int,
-        temperature: Optional[float],
         reasoning_effort: Optional[str],
         anthropic_prompt_caching: bool,
         sessions,
@@ -542,7 +541,6 @@ class AnthropicProvider(Provider):
         messages: List[Message],
         model: str,
         max_tokens: int,
-        temperature: Optional[float],
         prompt_caching: bool,
         reasoning_effort: str = "none",
     ) -> Dict[str, object]:
@@ -561,8 +559,6 @@ class AnthropicProvider(Provider):
         }
         if system_prompt:
             body["system"] = system_prompt
-        if temperature is not None and reasoning_effort == "none":
-            body["temperature"] = temperature
         if prompt_caching:
             body["cache_control"] = {"type": "ephemeral", "ttl": "1h"}
 
@@ -593,7 +589,6 @@ class AnthropicProvider(Provider):
             body["thinking"] = {"type": "enabled", "budget_tokens": budget}
         if body.get("thinking", {}).get("type") in ("enabled", "adaptive"):
             body["thinking"]["display"] = "summarized"
-            body.pop("temperature", None)
         return body
 
     def stream(
@@ -603,7 +598,6 @@ class AnthropicProvider(Provider):
         api_key: str,
         model: str,
         max_tokens: int,
-        temperature: Optional[float],
         reasoning_effort: Optional[str],
         anthropic_prompt_caching: bool,
         sessions,
@@ -613,7 +607,6 @@ class AnthropicProvider(Provider):
             messages,
             model,
             max_tokens,
-            temperature,
             anthropic_prompt_caching,
             reasoning_effort or "none",
         )
@@ -887,7 +880,6 @@ class ClaudeSubscriptionProvider(Provider):
         _api_key: Optional[str],
         model: str,
         max_tokens: int,
-        _temperature: Optional[float],
         reasoning_effort: Optional[str],
         _anthropic_prompt_caching: bool,
         sessions,
@@ -995,7 +987,6 @@ class OpenAIProvider(Provider):
         messages: List[Message],
         model: str,
         max_tokens: int,
-        temperature: Optional[float],
         reasoning_effort: Optional[str],
         reasoning_metadata: Optional[Dict[str, object]] = None,
     ) -> Dict[str, object]:
@@ -1010,8 +1001,6 @@ class OpenAIProvider(Provider):
         }
         if max_tokens:
             body["max_output_tokens"] = max_tokens
-        if temperature is not None and reasoning_effort in (None, "none"):
-            body["temperature"] = temperature
         if reasoning_effort:
             supported = ["none", "low", "medium", "high", "xhigh"]
             if model.startswith("gpt-5-mini"):
@@ -1022,7 +1011,6 @@ class OpenAIProvider(Provider):
             body["reasoning"] = {"effort": resolved_effort}
             if resolved_effort != "none":
                 body["reasoning"]["summary"] = "auto"
-                body.pop("temperature", None)
         if instructions:
             body["instructions"] = instructions
         return body
@@ -1045,7 +1033,6 @@ class OpenAIProvider(Provider):
         api_key: Optional[str],
         model: str,
         max_tokens: int,
-        temperature: Optional[float],
         reasoning_effort: Optional[str],
         _anthropic_prompt_caching: bool,
         sessions,
@@ -1053,7 +1040,7 @@ class OpenAIProvider(Provider):
     ) -> None:
         try:
             body = self._build_body(
-                messages, model, max_tokens, temperature, reasoning_effort,
+                messages, model, max_tokens, reasoning_effort,
                 self._reasoning_metadata(model, api_key),
             )
             req = Request(
@@ -1224,11 +1211,10 @@ class OpenRouterProvider(OpenAIProvider):
         messages: List[Message],
         model: str,
         max_tokens: int,
-        temperature: Optional[float],
         reasoning_effort: Optional[str],
         reasoning_metadata: Optional[Dict[str, object]] = None,
     ) -> Dict[str, object]:
-        body = super()._build_body(messages, model, max_tokens, temperature, None)
+        body = super()._build_body(messages, model, max_tokens, None)
         parameters = reasoning_metadata.get("supported_parameters") if reasoning_metadata else None
         if isinstance(parameters, list) and not {"reasoning", "reasoning_effort"}.intersection(parameters):
             return body
@@ -1377,7 +1363,6 @@ class OpenAICodexProvider(Provider):
         _api_key: Optional[str],
         model: str,
         _max_tokens: int,
-        _temperature: Optional[float],
         reasoning_effort: Optional[str],
         _anthropic_prompt_caching: bool,
         sessions,
