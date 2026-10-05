@@ -32,7 +32,7 @@ Differences from the `anthropic` API-key provider:
 - Claude Code still adds agent identity, billing metadata, and context reminders such as environment, model, and date. Exact request contents are not identical to the direct API.
 - A final user message that starts with `/` is sent with one leading space. Otherwise Claude Code treats it as a slash command and answers it without calling the model.
 - Only text conversations ending in a user message are supported. Assistant prefilling and non-text content are rejected rather than silently rewritten or dropped.
-- The API prompt-cache toggle is unavailable through this interface. Claude Code controls caching and model-specific thinking behavior; output limits and reasoning preferences use its CLI environment settings.
+- The API prompt-cache toggle is unavailable through this interface. Claude Code controls caching; output limits and reasoning levels are passed through its CLI environment settings.
 - Automatic compaction is disabled to avoid silently summarizing outline history. Overlong requests can fail instead; CLI/backend context limits still apply.
 
 For API-key providers, the extension can store keys in Bike's macOS Keychain namespace:
@@ -112,7 +112,9 @@ Bike Settings exposes user preferences for:
 
 Non-secret values are stored in Bike defaults and override the app-side defaults from `src/llm-chat.bkext/config.json`. Clearing a non-secret Bike setting falls back to `config.json`.
 
-The reasoning level defaults to `none`. The four settings select the first, second, third, and fourth levels a model offers, from least to most thinking. If the model offers fewer than four levels, higher settings repeat its highest level; levels beyond the fourth are ignored. A supported off setting counts as the first level. For example, OpenAI GPT-5.2 offers `none`, `low`, `medium`, `high`, and `xhigh`, so the four settings send `none`, `low`, `medium`, and `high`. DeepSeek V4 Pro offers off, `high`, and `xhigh`, so the settings send off, `high`, `xhigh`, and `xhigh`. Models that require thinking, such as Claude Fable 5.1, start at their lowest thinking level.
+The reasoning level defaults to `none`. The four settings select the first, second, third, and fourth levels a model offers, from least to most thinking. If the model offers fewer than four levels, higher settings repeat its highest level; levels beyond the fourth are ignored. A supported off setting counts as the first level. For example, OpenAI GPT-5.2 offers `none`, `low`, `medium`, `high`, and `xhigh`, so the four settings send `none`, `low`, `medium`, and `high`. DeepSeek V4 Pro offers off, `high`, and `xhigh`, so the settings send off, `high`, `xhigh`, and `xhigh`. Models that require thinking, such as Claude Fable 5.1, start at their lowest thinking level. Claude subscription models use Claude Code's levels the same way: for Sonnet and Opus the settings send off, `low`, `medium`, and `high`; for Fable they send `low`, `medium`, `high`, and `xhigh`. Haiku through Claude Code has no levels, so any setting other than `none` simply turns thinking on.
+
+The reasoning setting never blocks a request. Levels come from the provider when it reports them (Codex and OpenRouter) and otherwise from built-in per-model tables. If an Anthropic, OpenAI, or OpenRouter request with reasoning settings is rejected with HTTP 400, the proxy retries once without them, so the model answers at its default reasoning. Older Anthropic models that need a thinking budget answer without thinking when max tokens is 1024 or less.
 
 For OpenRouter, the proxy reads the model's reasoning capabilities and caches them for one hour. If that lookup fails, it uses known levels for selected configured models and otherwise passes the requested level through to OpenRouter.
 

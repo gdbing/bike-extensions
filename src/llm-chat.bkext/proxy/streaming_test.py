@@ -1,7 +1,10 @@
+from io import BytesIO
+import json
 from pathlib import Path
 import threading
 import unittest
 from unittest.mock import ANY, patch
+from urllib.error import HTTPError
 
 from providers import (
     AnthropicProvider,
@@ -45,6 +48,59 @@ def create_session():
         }
     }
     return sessions, lock
+
+
+def http_error(code: int) -> HTTPError:
+    return HTTPError("https://api.example.test", code, "error", {}, BytesIO(b'{"error":"rejected"}'))
+
+
+def sent_bodies(mocked_urlopen):
+    return [json.loads(call.args[0].data) for call in mocked_urlopen.call_args_list]
+
+
+class ReasoningFallbackTests(unittest.TestCase):
+    def stream(self, provider, model: str, effort: str, responses):
+        sessions, lock = create_session()
+        with patch("providers.urlopen", side_effect=responses) as mocked_urlopen:
+            provider.stream(
+                "test-session", [{"role": "user", "content": "Hello"}], "test-key",
+                model, 4096, effort, False, sessions, lock,
+            )
+        return sessions["test-session"], sent_bodies(mocked_urlopen)
+
+    def test_anthropic_retries_without_rejected_reasoning_settings(self) -> None:
+        session, bodies = self.stream(
+            AnthropicProvider(), "claude-sonnet-5", "xhigh",
+            [http_error(400), StreamResponse.from_fixture("anthropic-success.sse")],
+        )
+        self.assertEqual(session["chunks"], ["Hello", "!"])
+        self.assertIsNone(session["error"])
+        self.assertIn("thinking", bodies[0])
+        self.assertNotIn("thinking", bodies[1])
+        self.assertNotIn("output_config", bodies[1])
+        self.assertEqual(bodies[0]["messages"], bodies[1]["messages"])
+
+    def test_openai_retries_without_rejected_reasoning_settings(self) -> None:
+        session, bodies = self.stream(
+            OpenAIProvider(), "gpt-5.2", "high",
+            [http_error(400), StreamResponse.from_fixture("openai-success.sse")],
+        )
+        self.assertIsNone(session["error"])
+        self.assertEqual(bodies[0]["reasoning"]["effort"], "medium")
+        self.assertNotIn("reasoning", bodies[1])
+
+    def test_does_not_retry_other_failures(self) -> None:
+        cases = [
+            # A 400 for a request without reasoning settings cannot be fixed by removing them.
+            (AnthropicProvider(), "claude-haiku-4-5", "none", 400),
+            (AnthropicProvider(), "claude-sonnet-5", "xhigh", 500),
+        ]
+        for provider, model, effort, code in cases:
+            with self.subTest(model=model, code=code):
+                session, bodies = self.stream(provider, model, effort, [http_error(code)])
+                self.assertEqual(len(bodies), 1)
+                self.assertIn(f"API error ({code})", session["error"])
+                self.assertTrue(session["done"])
 
 
 class ProviderStreamingTests(unittest.TestCase):

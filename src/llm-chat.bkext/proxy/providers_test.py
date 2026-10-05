@@ -232,6 +232,10 @@ class AnthropicProviderCachingTests(unittest.TestCase):
         self.assertEqual(body["thinking"]["type"], "enabled")
         self.assertGreaterEqual(body["thinking"]["budget_tokens"], 1024)
 
+    def test_older_models_answer_without_thinking_when_max_tokens_is_too_small(self) -> None:
+        body = self.provider._build_body([{"role": "user", "content": "Hi"}], "claude-haiku-4-5", 1024, False, "xhigh")
+        self.assertNotIn("thinking", body)
+
 
 class FakeClaudeCLIClient:
     def __init__(self, events=None, return_code=0):
@@ -443,8 +447,23 @@ class ClaudeSubscriptionProviderTests(unittest.TestCase):
         )
         self.assertFalse(os.path.exists(client.cwd))
         self.assertEqual(client.command[client.command.index("--model") + 1], "sonnet")
-        self.assertEqual(client.environment["CLAUDE_CODE_EFFORT_LEVEL"], "high")
+        self.assertEqual(client.environment["CLAUDE_CODE_EFFORT_LEVEL"], "medium")
         self.ensure_compatible.assert_called_once()
+
+    def test_ranks_settings_against_claude_code_levels(self) -> None:
+        settings = ["none", "medium", "high", "xhigh"]
+        self.assertEqual(
+            [ClaudeSubscriptionProvider._effort("sonnet", setting) for setting in settings],
+            ["none", "low", "medium", "high"],
+        )
+        # Fable always thinks, so its lowest level stands in for "none".
+        self.assertEqual(
+            [ClaudeSubscriptionProvider._effort("fable", setting) for setting in settings],
+            ["low", "medium", "high", "xhigh"],
+        )
+        environment = ClaudeSubscriptionProvider._environment(4096, ClaudeSubscriptionProvider._effort("fable", "none"), {})
+        self.assertEqual(environment["CLAUDE_CODE_EFFORT_LEVEL"], "low")
+        self.assertNotIn("CLAUDE_CODE_DISABLE_THINKING", environment)
 
     def test_escapes_leading_slash_so_cli_does_not_answer_it_as_a_command(self) -> None:
         self.assertEqual(ClaudeSubscriptionProvider._cli_prompt("/compact"), " /compact")

@@ -14,7 +14,7 @@ export type ProviderName =
   | 'openai'
   | 'openai-codex'
   | 'openrouter'
-export type ReasoningEffort = 'none' | 'low' | 'medium' | 'high' | 'xhigh'
+export type ReasoningEffort = 'none' | 'medium' | 'high' | 'xhigh'
 
 const PROVIDER_NAMES = new Set<ProviderName>([
   'anthropic',
@@ -113,7 +113,7 @@ function assertConfig(value: PartialConfig): asserts value is ExtensionConfig {
       errors.push('requestDefaults.maxTokens must be a number')
     }
     if (value.requestDefaults.reasoningEffort !== undefined &&
-      !['none', 'low', 'medium', 'high', 'xhigh'].includes(value.requestDefaults.reasoningEffort)) {
+      !['none', 'medium', 'high', 'xhigh'].includes(value.requestDefaults.reasoningEffort)) {
       errors.push('requestDefaults.reasoningEffort is not supported')
     }
   }

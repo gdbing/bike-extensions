@@ -1,8 +1,6 @@
 import type { JSONStore, JSONValue } from 'bike/app'
 import type { ExtensionConfig, ReasoningEffort } from './config'
 
-export type UserReasoningEffort = Exclude<ReasoningEffort, 'low'>
-
 export const USER_SETTING_KEYS = {
   defaultModel: 'defaultModel',
   maxTokens: 'maxTokens',
@@ -15,7 +13,7 @@ export type UserSettingKey = typeof USER_SETTING_KEYS[keyof typeof USER_SETTING_
 export type UserSettingsValues = {
   defaultModel: string
   maxTokens: number
-  reasoningEffort: UserReasoningEffort
+  reasoningEffort: ReasoningEffort
   defaultSystemMessage: string
 }
 
@@ -28,7 +26,7 @@ export type UserSettingsSnapshot = {
 export type UserSettingsPatch = Partial<{
   defaultModel: string | null
   maxTokens: number | null
-  reasoningEffort: UserReasoningEffort | null
+  reasoningEffort: ReasoningEffort | null
   defaultSystemMessage: string | null
 }>
 
@@ -118,7 +116,7 @@ export function applyUserSettingsPatch(
 
   if (Object.prototype.hasOwnProperty.call(patch, 'reasoningEffort')) {
     const value = patch.reasoningEffort
-    if (isUserReasoningEffort(value)) {
+    if (isReasoningEffort(value)) {
       defaultsStore.set(USER_SETTING_KEYS.reasoningEffort, value)
     } else {
       defaultsStore.delete(USER_SETTING_KEYS.reasoningEffort)
@@ -145,9 +143,7 @@ function readUserSettingsValues(
     maxTokens:
       readMaxTokens(defaultsStore) ?? baseConfig.requestDefaults.maxTokens,
     reasoningEffort:
-      readReasoningEffort(defaultsStore) ??
-      (isUserReasoningEffort(baseConfig.requestDefaults.reasoningEffort)
-        ? baseConfig.requestDefaults.reasoningEffort : 'none'),
+      readReasoningEffort(defaultsStore) ?? baseConfig.requestDefaults.reasoningEffort ?? 'none',
     defaultSystemMessage:
       readDefaultSystemMessage(defaultsStore) ?? baseConfig.defaultSystemMessage ?? ''
   }
@@ -168,12 +164,12 @@ function readMaxTokens(defaultsStore?: ReadableDefaultsStore): number | undefine
   return validateMaxTokens(value)
 }
 
-function readReasoningEffort(defaultsStore?: ReadableDefaultsStore): UserReasoningEffort | undefined {
+function readReasoningEffort(defaultsStore?: ReadableDefaultsStore): ReasoningEffort | undefined {
   const value = readDefaultValue(defaultsStore, USER_SETTING_KEYS.reasoningEffort)
-  return isUserReasoningEffort(value) ? value : undefined
+  return isReasoningEffort(value) ? value : undefined
 }
 
-function isUserReasoningEffort(value: unknown): value is UserReasoningEffort {
+function isReasoningEffort(value: unknown): value is ReasoningEffort {
   return value === 'none' || value === 'medium' || value === 'high' || value === 'xhigh'
 }
 

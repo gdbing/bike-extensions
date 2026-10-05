@@ -30,13 +30,43 @@ EFFORT_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 
 
 def ranked_effort(requested: str, supported: List[str]) -> str:
+    """Map a setting to the model's first four levels, from least to most thinking."""
     if not supported:
         return requested
     ordered = sorted(set(supported), key=EFFORT_ORDER.index)
-    if requested == "low":
-        return "low" if "low" in ordered else ordered[0]
     slot = {"none": 0, "medium": 1, "high": 2, "xhigh": 3}[requested]
     return ordered[min(slot, len(ordered) - 1)]
+
+
+def anthropic_requires_thinking(model: str) -> bool:
+    model_lower = model.lower()
+    return "fable" in model_lower or "mythos" in model_lower
+
+
+REASONING_BODY_KEYS = ("thinking", "output_config", "reasoning")
+
+
+def open_upstream_stream(url: str, headers: Dict[str, str], body: Dict[str, object]):
+    """Open a streaming request, retrying once without reasoning settings if they are rejected.
+
+    Per-model reasoning levels are best effort. A model that rejects them still
+    answers at its default reasoning instead of failing the request.
+    """
+    try:
+        return urlopen(
+            Request(url, data=json.dumps(body).encode(), headers=headers),
+            timeout=UPSTREAM_TIMEOUT_SECONDS,
+        )
+    except HTTPError as error:
+        fallback = {key: value for key, value in body.items() if key not in REASONING_BODY_KEYS}
+        if error.code != 400 or fallback == body:
+            raise
+        print(f"[Server] {body.get('model')} rejected reasoning settings (HTTP 400); retrying without them")
+        error.close()
+    return urlopen(
+        Request(url, data=json.dumps(fallback).encode(), headers=headers),
+        timeout=UPSTREAM_TIMEOUT_SECONDS,
+    )
 
 
 class StreamProtocolError(Exception):
@@ -565,7 +595,7 @@ class AnthropicProvider(Provider):
         model_lower = model.lower()
         is_v5 = "-5" in model_lower and "-4-5" not in model_lower
         is_new = is_v5 or any(version in model_lower for version in ("-4-6", "-4-7", "-4-8", "mythos"))
-        mandatory = "fable" in model_lower or "mythos" in model_lower
+        mandatory = anthropic_requires_thinking(model)
         if reasoning_effort == "none":
             if mandatory:
                 body["thinking"] = {"type": "adaptive"}
@@ -581,10 +611,10 @@ class AnthropicProvider(Provider):
                 body["output_config"] = {"effort": ranked_effort(reasoning_effort, levels)}
             else:
                 body["output_config"] = {"effort": ranked_effort(reasoning_effort, ["none", *levels])}
-        else:
-            if max_tokens <= 1024:
-                raise ValueError("Anthropic extended thinking requires maxTokens above 1024")
-            fractions = {"low": 0.25, "medium": 0.25, "high": 0.4, "xhigh": 0.6}
+        elif max_tokens > 1024:
+            # Older models take a token budget, which must be at least 1024 and below
+            # max_tokens. With less room than that, answer without thinking.
+            fractions = {"medium": 0.25, "high": 0.4, "xhigh": 0.6}
             budget = max(1024, min(max_tokens - 1, int(max_tokens * fractions[reasoning_effort])))
             body["thinking"] = {"type": "enabled", "budget_tokens": budget}
         if body.get("thinking", {}).get("type") in ("enabled", "adaptive"):
@@ -603,27 +633,22 @@ class AnthropicProvider(Provider):
         sessions,
         sessions_lock,
     ) -> None:
-        body = self._build_body(
-            messages,
-            model,
-            max_tokens,
-            anthropic_prompt_caching,
-            reasoning_effort or "none",
-        )
         writer = OutlineResponseWriter(sessions, session_id, sessions_lock)
 
-        req = Request(
-            "https://api.anthropic.com/v1/messages",
-            data=json.dumps(body).encode(),
-            headers={
+        try:
+            body = self._build_body(
+                messages,
+                model,
+                max_tokens,
+                anthropic_prompt_caching,
+                reasoning_effort or "none",
+            )
+            headers = {
                 "Content-Type": "application/json",
                 "anthropic-version": "2023-06-01",
                 "x-api-key": api_key
             }
-        )
-
-        try:
-            with urlopen(req, timeout=UPSTREAM_TIMEOUT_SECONDS) as response:
+            with open_upstream_stream("https://api.anthropic.com/v1/messages", headers, body) as response:
                 for event in iter_sse_events(response):
                     if event is None:
                         set_session_value(sessions, session_id, sessions_lock, "done", True)
@@ -754,6 +779,14 @@ class ClaudeSubscriptionProvider(Provider):
     def _system_prompt(user_prompt: str) -> str:
         # An empty CLI system prompt would enable Claude Code's default coding prompt.
         return user_prompt.strip() or "You are a helpful assistant."
+
+    @staticmethod
+    def _effort(model: str, reasoning_effort: Optional[str]) -> str:
+        """Rank the setting against Claude Code's levels; "none" turns thinking off."""
+        levels = ["low", "medium", "high", "xhigh", "max"]
+        if not anthropic_requires_thinking(model):
+            levels.insert(0, "none")
+        return ranked_effort(reasoning_effort or "none", levels)
 
     @staticmethod
     def _cli_prompt(prompt: str) -> str:
@@ -897,7 +930,7 @@ class ClaudeSubscriptionProvider(Provider):
             system_prompt = self._system_prompt(user_system_prompt)
             prompt = conversation[-1]["content"]
             assert isinstance(prompt, str)
-            environment = self._environment(max_tokens, reasoning_effort)
+            environment = self._environment(max_tokens, self._effort(model, reasoning_effort))
             writer = OutlineResponseWriter(sessions, session_id, sessions_lock)
             streamed_answer = False
             saw_result = False
@@ -1043,12 +1076,7 @@ class OpenAIProvider(Provider):
                 messages, model, max_tokens, reasoning_effort,
                 self._reasoning_metadata(model, api_key),
             )
-            req = Request(
-                self.responses_url,
-                data=json.dumps(body).encode(),
-                headers=self._headers(api_key),
-            )
-            with urlopen(req, timeout=UPSTREAM_TIMEOUT_SECONDS) as response:
+            with open_upstream_stream(self.responses_url, self._headers(api_key), body) as response:
                 writer = OutlineResponseWriter(sessions, session_id, sessions_lock)
                 streamed_reasoning_item_ids = set()
                 for event in iter_sse_events(response):
