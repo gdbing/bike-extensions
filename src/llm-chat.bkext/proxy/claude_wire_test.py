@@ -10,7 +10,14 @@ import os
 import shutil
 import unittest
 
-from claude_compat import LOCAL_REPLY, history_import_problem, local_messages_api, run_against_local_api
+from claude_compat import (
+    LOCAL_REPLY,
+    conversation_turns,
+    history_import_problem,
+    local_messages_api,
+    run_against_local_api,
+    text_blocks,
+)
 from providers import ClaudeSubscriptionProvider
 
 
@@ -48,11 +55,11 @@ class ClaudeWireTests(unittest.TestCase):
                     self.assertFalse(results[0]["is_error"])
                     self.assertEqual(len(requests), 1, "Expected one model call, not replayed historical turns")
                     body = requests[0]
-                    turns = body["messages"]
+                    turns = conversation_turns(body)
                     self.assertEqual([turn["role"] for turn in turns], [turn["role"] for turn in previous] + ["user"])
                     for sent, original in zip(turns[:-1], previous):
                         self.assertEqual(sent["content"], [{"type": "text", "text": original["content"]}])
-                    final_text = [block["text"] for block in turns[-1]["content"] if block["type"] == "text"]
+                    final_text = text_blocks(turns[-1])
                     self.assertEqual(final_text[-1].strip(), latest)
                     self.assertNotIn("Turn 0:", "\n".join(final_text))
                     system = "\n".join(block["text"] for block in body["system"])

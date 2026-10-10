@@ -99,6 +99,23 @@ def run_against_local_api(
         return result, list(server.requests)
 
 
+def conversation_turns(request: Dict[str, object]) -> List[Dict[str, object]]:
+    """Return the request's user and assistant turns.
+
+    Newer CLI builds add mid-conversation `system` turns (effort changes,
+    environment context). Those carry no outline history, so they are skipped.
+    """
+    return [turn for turn in request.get("messages", []) if turn.get("role") != "system"]
+
+
+def text_blocks(turn: Dict[str, object]) -> List[str]:
+    """Return a turn's text, whether content is a string or a list of blocks."""
+    content = turn.get("content", [])
+    if isinstance(content, str):
+        return [content]
+    return [block.get("text") for block in content if block.get("type") == "text"]
+
+
 def history_import_problem(provider) -> Optional[str]:
     """Return why outline history would not reach the model intact, or None."""
     previous = [
@@ -115,14 +132,14 @@ def history_import_problem(provider) -> Optional[str]:
         return f"the CLI exited with status {result.returncode}: {detail}"
     if len(requests) != 1:
         return f"expected one model request, saw {len(requests)}"
-    turns = requests[0].get("messages", [])
+    turns = conversation_turns(requests[0])
     expected_roles = [turn["role"] for turn in previous] + ["user"]
     if [turn.get("role") for turn in turns] != expected_roles:
         return f"history roles were {[turn.get('role') for turn in turns]}, expected {expected_roles}"
     for sent, original in zip(turns, previous):
         if sent.get("content") != [{"type": "text", "text": original["content"]}]:
             return "history message content changed during import"
-    final_text = [block.get("text") for block in turns[-1].get("content", []) if block.get("type") == "text"]
+    final_text = text_blocks(turns[-1])
     if not final_text or final_text[-1].strip() != latest:
         return "the latest user message did not reach the model unchanged"
     system = "\n".join(block.get("text", "") for block in requests[0].get("system", []))
