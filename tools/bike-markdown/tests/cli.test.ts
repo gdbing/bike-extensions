@@ -21,6 +21,17 @@ test('CLI supports both directions through standard input and output', () => {
   assert.equal(markdown.stdout, '# Heading\n\nText\n')
 })
 
+test('CLI warns about dropped span formatting, and --strict rejects it', () => {
+  const native = '<?xml version="1.0"?><html><head/><body><ul><li><p><span data-x="1">Text</span></p></li></ul></body></html>'
+  const lenient = run(['to-md', '-'], native)
+  assert.equal(lenient.status, 0, lenient.stderr)
+  assert.equal(lenient.stdout, 'Text\n')
+  assert.match(lenient.stderr, /warning: Dropped Bike text attribute "data-x"/)
+  const strict = run(['to-md', '--strict', '-'], native)
+  assert.equal(strict.status, 1)
+  assert.match(strict.stderr, /Dropped Bike text attribute "data-x"/)
+})
+
 test('CLI protects existing output, source paths, symbolic links and hard links', () => {
   const folder = mkdtempSync(join(tmpdir(), 'bike-markdown-test-'))
   try {
@@ -46,7 +57,7 @@ test('CLI protects existing output, source paths, symbolic links and hard links'
     assert.equal(readFileSync(input, 'utf8'), '# Heading\n')
     writeFileSync(input, '| Unsupported | table |\n| --- | --- |\n| A | B |')
     const before = readFileSync(output, 'utf8')
-    const invalid = run(['to-bike', input, '-o', output, '--force'])
+    const invalid = run(['to-bike', input, '-o', output, '--force', '--strict'])
     assert.equal(invalid.status, 1)
     assert.equal(readFileSync(output, 'utf8'), before)
   } finally {

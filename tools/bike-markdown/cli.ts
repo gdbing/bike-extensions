@@ -1,18 +1,22 @@
 import { readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { bikeToMarkdown, markdownToBike } from './index.js'
+import { bikeToMarkdown, ConversionError, markdownToBike } from './index.js'
 
 const help = `Convert native Bike documents and ordinary Markdown.
 
 Usage:
-  npm run convert -- to-md input.bike [-o output.md] [--force]
-  npm run convert -- to-bike input.md [-o output.bike] [--force]
+  npm run convert -- to-md input.bike [-o output.md] [--force] [--strict]
+  npm run convert -- to-bike input.md [-o output.bike] [--force] [--strict]
 
 Without -o, writes to standard output. Use "-" as the input for standard input.
 Existing output files are protected unless --force is given.
+Content the other format cannot represent falls back to the closest
+equivalent, with a warning on standard error. Add --strict to fail instead.
 The input file itself is never overwritten.
 `
+
+let strict = false
 
 async function main(): Promise<void> {
   const { values, positionals } = parseArgs({
@@ -20,6 +24,7 @@ async function main(): Promise<void> {
     options: {
       output: { type: 'string', short: 'o' },
       force: { type: 'boolean', default: false },
+      strict: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h' }
     }
   })
@@ -41,7 +46,11 @@ async function main(): Promise<void> {
   const source = input === '-'
     ? await readStandardInput()
     : await readFile(input, 'utf8')
-  const result = direction === 'to-md' ? bikeToMarkdown(source) : markdownToBike(source)
+  const warn = (message: string) => process.stderr.write(`bike-markdown: warning: ${message}\n`)
+  strict = values.strict
+  const result = direction === 'to-md'
+    ? bikeToMarkdown(source, { strict: values.strict, warn })
+    : markdownToBike(source, { strict: values.strict, warn })
   if (values.output) await writeFile(values.output, result, { encoding: 'utf8', flag: values.force ? 'w' : 'wx' })
   else process.stdout.write(result)
 }
@@ -54,6 +63,7 @@ async function readStandardInput(): Promise<string> {
 }
 
 main().catch(error => {
-  process.stderr.write(`bike-markdown: ${error.message}\n`)
+  const bug = (error instanceof ConversionError && !strict) || error instanceof TypeError || error instanceof RangeError
+  process.stderr.write(`bike-markdown: ${bug ? 'internal error (this is a bug; please report the document): ' : ''}${error?.message ?? error}\n`)
   process.exitCode = 1
 })

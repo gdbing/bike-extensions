@@ -13,7 +13,7 @@ const examples = [
 ]
 const application = process.argv[2] ?? '/Applications/Bike-2.app'
 const request = {
-  input: JSON.stringify(examples.map(markdownToBike)),
+  input: JSON.stringify(examples.map(example => markdownToBike(example))),
   script: `(input) => {
     const { Outline } = require('bike/app');
     return JSON.stringify(JSON.parse(input).map(data => {

@@ -36,7 +36,10 @@ the converter's overwrite protection.
 
 | Bike | Markdown |
 | --- | --- |
-| Heading row | `#` through `######`, according to effective indentation |
+| Heading row | `#`, `##`, … according to effective indentation; levels past six keep adding `#`s, which Markdown shows as a paragraph |
+| Note row | `<!-- comment -->`; on import, a standalone one-line comment becomes a Note row |
+| Highlight | Inline `<mark>…</mark>` HTML |
+| Table (Markdown) | Kept verbatim as a literal row |
 | Body row | One paragraph; body indentation does not add Markdown indentation |
 | Strong, emphasis, code, link | `**bold**`, `*italic*`, backticks, inline links |
 | Strikethrough | `~~text~~` |
@@ -75,9 +78,9 @@ runtime `row.level` does **not** include this extra indentation.
 
 On import, headings become children of the nearest preceding lower-level
 heading. Skipped levels use `data-indent`; no filler rows are inserted.
-The outermost heading must be level one (`#` or standalone `<h1>`). Documents
-starting at `##` or deeper are rejected because Bike discards extra indentation
-on top-level rows. Skipped levels beneath an existing heading are supported;
+Headings at any level may start the document. Bike allows extra indentation on
+top-level rows, so a document starting at `##` gets a top-level heading row
+with `data-indent="2"`. Skipped levels are supported;
 documents without headings are also accepted.
 Content becomes children of its current heading. On export, ordinary body
 children become subsequent paragraphs, while heading levels still count all
@@ -108,19 +111,29 @@ The output uses CommonMark plus GFM checkboxes, strikethrough and autolinks.
 It normalizes marker choices, spacing and link-reference syntax. Markdown is
 reparsed after export to check that the writer preserved the intended content.
 
-Unsupported content produces an error instead of being silently discarded:
+Conversion is best-effort and does not refuse documents. Content the other
+format cannot represent falls back to the closest equivalent, and the CLI
+prints one warning per kind of fallback on standard error:
 
-- Markdown tables and footnotes.
-- Bike Note rows, highlights and unrecognized inline formatting.
-- Headings deeper than six levels.
-- Headings inside lists or quotes whose absolute level cannot fit beneath the
-  containing Bike row. For example, a level-one heading inside a quote cannot
-  also occupy outline level one.
-- List children that skip indentation levels, or consecutive sibling list
-  items with different relative indentation. Nest these beneath an explicit
-  parent list item before exporting.
-- Inline formatting or adjacent block boundaries that Markdown cannot
-  faithfully represent.
+| Content | Fallback |
+| --- | --- |
+| Unknown Bike row types | Ordinary paragraphs |
+| HTML heading rows deeper than six levels | `<h6>` |
+| Span attributes and inline tags without a Markdown equivalent | Dropped; text and nested formatting kept |
+| Formatting inside inline code; empty inline code | Plain code text; dropped |
+| Links with no destination; several titles | Link text only; first title |
+| Edited `md-image` or HTML heading rows that are no longer valid | Literal text |
+| Horizontal-rule rows with text | The text, then `---` |
+| Lists skipping indentation levels or with mismatched sibling indentation | Flattened to the nearest level Markdown can show |
+| Markdown tables, footnotes and other unsupported syntax | Kept verbatim as literal rows or text, restored on export |
+| Headings inside lists or quotes that cannot keep their level | Nested one level inside the container |
+
+After writing Markdown, the converter reparses it to check that it preserved
+the intended content. A mismatch is reported as a converter bug, but the
+output is still written.
+
+Pass `--strict` (or `{ strict: true }` to the library functions) to turn every
+fallback into an error. The tests use strict mode for round trips.
 
 Bike row IDs, document metadata, arbitrary row attributes and editor state do
 not survive a Markdown round trip. Internal Bike links retain their literal

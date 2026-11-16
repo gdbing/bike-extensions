@@ -1,7 +1,7 @@
 import type { Image, PhrasingContent } from 'mdast'
 import { toMarkdown } from 'mdast-util-to-markdown'
 
-export type RowType = 'body' | 'heading' | 'unordered' | 'ordered' | 'task' | 'quote' | 'code' | 'hr'
+export type RowType = 'body' | 'heading' | 'unordered' | 'ordered' | 'task' | 'quote' | 'code' | 'hr' | 'note'
 
 export interface OutlineRow {
   type: RowType
@@ -36,10 +36,37 @@ export function imageMarkdown(image: Image): string {
   return toMarkdown({ type: 'root', children: [{ type: 'paragraph', children: [image] }] }).trimEnd()
 }
 
-export function makeRow(type: RowType, content: PhrasingContent[] = []): OutlineRow {
-  return { type, content, indent: 1, attributes: {}, children: [] }
+export interface ConvertOptions {
+  /** Throw instead of falling back when content cannot be converted faithfully. */
+  strict?: boolean
+  /** Receives one message per kind of fallback, after conversion. */
+  warn?: (message: string) => void
 }
 
-export function failAtRow(row: OutlineRow, message: string): never {
-  throw new ConversionError(`${message} (row ${JSON.stringify(rowText(row).slice(0, 80))})`)
+/** Collects best-effort fallbacks so conversion can continue instead of failing. */
+export class Diagnostics {
+  private readonly fallbacks = new Map<string, { count: number; example?: string }>()
+
+  constructor(private readonly options: ConvertOptions = {}) {}
+
+  fallback(message: string, row?: OutlineRow): void {
+    const example = row ? JSON.stringify(rowText(row).slice(0, 80)) : undefined
+    if (this.options.strict) throw new ConversionError(example ? `${message} (row ${example})` : message)
+    const entry = this.fallbacks.get(message)
+    if (entry) entry.count++
+    else this.fallbacks.set(message, { count: 1, example })
+  }
+
+  flush(): void {
+    for (const [message, { count, example }] of this.fallbacks) {
+      const details = [count > 1 ? `${count} times` : '', example ? `${count > 1 ? 'first at' : 'at'} row ${example}` : '']
+        .filter(Boolean).join('; ')
+      this.options.warn?.(details ? `${message} (${details})` : message)
+    }
+    this.fallbacks.clear()
+  }
+}
+
+export function makeRow(type: RowType, content: PhrasingContent[] = []): OutlineRow {
+  return { type, content, indent: 1, attributes: {}, children: [] }
 }

@@ -1,80 +1,98 @@
 import { parseDocument } from 'htmlparser2'
 import { isTag, isText, type AnyNode, type Element } from 'domhandler'
 import type { PhrasingContent } from 'mdast'
-import { ConversionError, imageMarkdown, makeRow, type OutlineRow, type RowType } from './model.js'
+import { ConversionError, Diagnostics, imageMarkdown, makeRow, type OutlineRow, type RowType } from './model.js'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 
-const rowTypes = new Set<RowType>(['body', 'heading', 'unordered', 'ordered', 'task', 'quote', 'code', 'hr'])
+const rowTypes = new Set<RowType>(['body', 'heading', 'unordered', 'ordered', 'task', 'quote', 'code', 'hr', 'note'])
 
 function elements(nodes: AnyNode[]): Element[] {
   return nodes.filter(isTag)
 }
 
-function structuralElements(nodes: AnyNode[]): Element[] {
+function structuralElements(nodes: AnyNode[], diagnostics: Diagnostics): Element[] {
   if (nodes.some(node => isText(node) && node.data.trim())) {
-    throw new ConversionError('Unexpected text outside a Bike paragraph.')
+    diagnostics.fallback('Ignored text outside a Bike paragraph.')
   }
   return elements(nodes)
 }
 
-export function parseBike(source: string): OutlineRow[] {
+function textContent(nodes: AnyNode[]): string {
+  return nodes.map(node => isText(node) ? node.data : isTag(node) ? textContent(node.children) : '').join('')
+}
+
+export function parseBike(source: string, diagnostics = new Diagnostics()): OutlineRow[] {
   const document = parseDocument(source, { xmlMode: true, decodeEntities: true })
   const html = elements(document.children).find(node => node.name === 'html')
   const body = html && elements(html.children).find(node => node.name === 'body')
-  if (!body) throw new ConversionError('Expected a native .bike document with an HTML body.')
-  const children = structuralElements(body.children)
-  if (children.length !== 1 || children[0].name !== 'ul') {
-    throw new ConversionError('Expected one outline <ul> in the Bike document body.')
+  if (!body) diagnostics.fallback('Expected a native .bike document with an HTML body; read it leniently.')
+  const children = structuralElements((body ?? html ?? document).children, diagnostics)
+  const lists = children.filter(node => node.name === 'ul')
+  if (lists.length !== 1 || children.length !== 1) {
+    diagnostics.fallback(lists.length ? 'Expected one outline <ul> in the Bike document body; read all of them.'
+      : 'Found no outline <ul> in the Bike document.')
   }
-  return parseList(children[0])
+  return lists.flatMap(list => parseList(list, diagnostics))
 }
 
-function parseList(list: Element): OutlineRow[] {
-  return structuralElements(list.children).map(element => {
-    if (element.name !== 'li') throw new ConversionError(`Unexpected <${element.name}> in Bike outline.`)
-    const type = (element.attribs['data-type'] ?? 'body') as RowType
-    if (!rowTypes.has(type)) throw new ConversionError(`Unsupported Bike row type: ${type}`)
-    const children = structuralElements(element.children)
+function parseList(list: Element, diagnostics: Diagnostics): OutlineRow[] {
+  return structuralElements(list.children, diagnostics).flatMap(element => {
+    if (element.name !== 'li') {
+      diagnostics.fallback(`Ignored unexpected <${element.name}> in Bike outline.`)
+      return []
+    }
+    const children = structuralElements(element.children, diagnostics)
     const paragraphs = children.filter(node => node.name === 'p')
     const lists = children.filter(node => node.name === 'ul')
     if (paragraphs.length !== 1 || lists.length > 1 || children.length !== paragraphs.length + lists.length) {
-      throw new ConversionError('Each Bike row must contain one <p> and at most one child <ul>.')
+      diagnostics.fallback('Read a Bike row without exactly one <p> and at most one child <ul> leniently.')
     }
-    const row = makeRow(type, parseInline(paragraphs[0].children))
+    const content = paragraphs.flatMap((paragraph, index): PhrasingContent[] =>
+      [...(index ? [{ type: 'break' } as const] : []), ...parseInline(paragraph.children, diagnostics)])
+    let type = (element.attribs['data-type'] ?? 'body') as RowType
+    const row = makeRow(type, mergeAdjacentFormatting(content))
+    if (!rowTypes.has(type)) {
+      diagnostics.fallback(`Exported Bike ${type} rows as paragraphs.`, row)
+      row.type = type = 'body'
+    }
     const indent = element.attribs['data-indent'] ?? '1'
-    if (!/^[1-9]\d*$/.test(indent) || !Number.isSafeInteger(Number(indent))) {
-      throw new ConversionError(`Invalid Bike indentation: ${JSON.stringify(indent)}`)
+    if (/^[1-9]\d*$/.test(indent) && Number.isSafeInteger(Number(indent))) {
+      row.indent = Number(indent)
+    } else {
+      diagnostics.fallback(`Ignored invalid Bike indentation ${JSON.stringify(indent)}.`, row)
     }
-    row.indent = Number(indent)
     for (const [key, value] of Object.entries(element.attribs)) {
       if (key.startsWith('data-') && key !== 'data-type' && key !== 'data-indent') {
         row.attributes[key.slice(5)] = value
       }
     }
-    row.children = lists.length ? parseList(lists[0]) : []
-    return row
+    row.children = lists.flatMap(list => parseList(list, diagnostics))
+    return [row]
   })
 }
 
-function parseInline(nodes: AnyNode[], insideLink = false): PhrasingContent[] {
+function parseInline(nodes: AnyNode[], diagnostics: Diagnostics, insideLink = false): PhrasingContent[] {
   const parsed = nodes.flatMap((node): PhrasingContent[] => {
     if (isText(node)) return node.data.split(/\r\n|[\r\n\u2028]/).flatMap((value, index): PhrasingContent[] =>
       index ? [{ type: 'break' }, { type: 'text', value }] : [{ type: 'text', value }])
-    if (!isTag(node)) throw new ConversionError('Unsupported non-text content in a Bike paragraph.')
-    const children = () => parseInline(node.children, insideLink)
+    if (!isTag(node)) return []
+    const children = () => parseInline(node.children, diagnostics, insideLink)
     switch (node.name) {
       case 'strong': case 'b': return [{ type: 'strong', children: children() }]
       case 'em': case 'i': return [{ type: 'emphasis', children: children() }]
       case 's': case 'del': case 'strike': return [{ type: 'delete', children: children() }]
+      case 'mark': return [{ type: 'html', value: '<mark>' }, ...children(), { type: 'html', value: '</mark>' }]
       case 'br': return [{ type: 'break' }]
-      case 'code':
-        if (node.children.some(child => !isText(child))) {
-          throw new ConversionError('Nested formatting inside inline code is not supported.')
-        }
-        if (!node.children.length) throw new ConversionError('Empty inline code cannot be represented in Markdown.')
-        return [{ type: 'inlineCode', value: node.children.filter(isText).map(child => child.data).join('') }]
+      case 'code': {
+        if (node.children.some(child => !isText(child))) diagnostics.fallback('Removed formatting inside inline code.')
+        const value = textContent(node.children)
+        return value ? [{ type: 'inlineCode', value }] : []
+      }
       case 'a': {
-        if (node.attribs.href === undefined) throw new ConversionError('Bike link has no destination.')
+        if (node.attribs.href === undefined) {
+          diagnostics.fallback('Kept only the text of a Bike link with no destination.')
+          return children()
+        }
         const titles = new Set<string>()
         if (node.attribs.title !== undefined) titles.add(node.attribs.title)
         function collectTitles(nodes: AnyNode[]): void {
@@ -84,34 +102,38 @@ function parseInline(nodes: AnyNode[], insideLink = false): PhrasingContent[] {
           }
         }
         collectTitles(node.children)
-        if (titles.size > 1) throw new ConversionError('A link has multiple different titles; Markdown supports one title per link.')
+        if (titles.size > 1) diagnostics.fallback('Kept the first of several titles on one link; Markdown supports one title per link.')
         return [{ type: 'link', url: node.attribs.href, title: [...titles][0] ?? null,
-          children: parseInline(node.children, true) }]
+          children: parseInline(node.children, diagnostics, true) }]
       }
-      case 'span':
-        if (node.attribs['md-image'] === 'true' && Object.keys(node.attribs).length === 1) {
+      case 'span': {
+        const image = node.attribs['md-image'] === 'true'
+        const html = !image && node.attribs['md-html'] === 'true'
+        const unsupported = Object.keys(node.attribs).filter(name =>
+          !(image && name === 'md-image') && !(html && name === 'md-html') && !(insideLink && name === 'title'))
+        for (const name of unsupported) {
+          diagnostics.fallback(`Dropped Bike text attribute "${name}", which has no Markdown equivalent; kept its text.`)
+        }
+        if (image || html) {
           if (node.children.some(child => !isText(child))) {
-            throw new ConversionError('An image must contain literal Markdown syntax, without nested Bike formatting.')
+            diagnostics.fallback(`Removed formatting inside ${image ? 'Markdown image syntax' : 'an inline HTML fragment'}.`)
           }
-          const source = node.children.filter(isText).map(child => child.data).join('')
+          const source = textContent(node.children)
+          if (html) return [{ type: 'html', value: source }]
           const blocks = fromMarkdown(source).children
           const paragraph = blocks[0]
           if (blocks.length !== 1 || paragraph?.type !== 'paragraph' ||
             paragraph.children.length !== 1 || paragraph.children[0].type !== 'image') {
-            throw new ConversionError('An image fragment is no longer valid Markdown image syntax. Use ![description](destination).')
+            diagnostics.fallback('Exported an image fragment that is no longer valid ![description](destination) syntax as text.')
+            return [{ type: 'text', value: source }]
           }
           return [paragraph.children[0]]
         }
-        if (node.attribs['md-html'] === 'true' && Object.keys(node.attribs).length === 1) {
-          if (node.children.some(child => !isText(child))) {
-            throw new ConversionError('An inline HTML fragment must contain literal text, without nested Bike formatting.')
-          }
-          return [{ type: 'html', value: node.children.filter(isText).map(child => child.data).join('') }]
-        }
-        if (Object.keys(node.attribs).length === 0 ||
-          (insideLink && Object.keys(node.attribs).length === 1 && node.attribs.title !== undefined)) return children()
-        throw new ConversionError('Formatted Bike spans are not supported in Markdown.')
-      default: throw new ConversionError(`Unsupported Bike inline formatting: <${node.name}>`)
+        return children()
+      }
+      default:
+        diagnostics.fallback(`Dropped unsupported Bike inline formatting <${node.name}>; kept its text.`)
+        return children()
     }
   })
   return mergeAdjacentFormatting(parsed)

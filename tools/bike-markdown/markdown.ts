@@ -2,8 +2,8 @@ import { fromMarkdown } from 'mdast-util-from-markdown'
 import { toMarkdown } from 'mdast-util-to-markdown'
 import { gfmFromMarkdown, gfmToMarkdown } from 'mdast-util-gfm'
 import { gfm } from 'micromark-extension-gfm'
-import type { BlockContent, Definition, Heading, List, ListItem, PhrasingContent, Root, RootContent } from 'mdast'
-import { ConversionError, failAtRow, makeRow, rowText, type OutlineRow } from './model.js'
+import type { BlockContent, Definition, Heading, List, ListItem, Nodes, PhrasingContent, Root, RootContent } from 'mdast'
+import { Diagnostics, makeRow, rowText, type OutlineRow } from './model.js'
 import { validateMarkdownOutput } from './markdown-validation.js'
 import { htmlHeadingLevel, setHTMLHeadingLevel } from './html-heading.js'
 
@@ -24,31 +24,51 @@ function sameCodeBlock(a: OutlineRow, b: OutlineRow): boolean {
     a.attributes['md-code-meta'] === b.attributes['md-code-meta']
 }
 
-function exportRows(rows: OutlineRow[], parentLevel: number, insideList = false): BlockContent[] {
+/** Inline content serialized as Markdown, for literal blocks such as deep headings and note comments. */
+function inlineMarkdown(nodes: PhrasingContent[]): string {
+  return toMarkdown({ type: 'paragraph', children: nodes }, {
+    extensions: [gfmToMarkdown()], emphasis: '*', strong: '*'
+  }).trim()
+}
+
+const noteComment = /^<!--(?!-?>)([^\n]*?)-->$/
+
+/** Markdown has six heading levels; deeper headings keep adding #s, which Markdown reads as a paragraph. */
+const deepHeading = /^(#{7,})[ \t]+/
+
+function deepHeadingDepth(block: RootContent): number | undefined {
+  if (block.type !== 'paragraph' || block.children[0]?.type !== 'text') return undefined
+  return block.children[0].value.match(deepHeading)?.[1].length
+}
+
+function exportRows(rows: OutlineRow[], parentLevel: number, d: Diagnostics, insideList = false): BlockContent[] {
   const blocks: BlockContent[] = []
   for (let index = 0; index < rows.length;) {
     const row = rows[index]
     const level = parentLevel + row.indent
     if (row.type === 'body' && row.attributes['md-html'] === 'block') {
       blocks.push({ type: 'html', value: rowText(row) })
-      blocks.push(...exportRows(row.children, level, insideList))
+      blocks.push(...exportRows(row.children, level, d, insideList))
       index++
       continue
     }
     const kind = listKind(row)
     if (kind) {
       if (insideList && row.indent !== 1) {
-        failAtRow(row, 'A nested list skips indentation levels; Markdown requires a parent item at each level')
+        d.fallback('Flattened a nested list that skips indentation levels; Markdown needs a parent item at each level.', row)
       }
       const items: ListItem[] = []
-      const start = Number(row.attributes['md-list-start'] ?? 1)
-      if (!Number.isSafeInteger(start) || start < 0 || start > 999999999) failAtRow(row, 'Invalid ordered-list start')
+      let start = Number(row.attributes['md-list-start'] ?? 1)
+      if (!Number.isSafeInteger(start) || start < 0 || start > 999999999) {
+        d.fallback('Started an ordered list with an invalid start number at 1.', row)
+        start = 1
+      }
       while (index < rows.length && listKind(rows[index]) === kind) {
         const item = rows[index++]
         if (item.indent !== row.indent) {
-          failAtRow(item, 'Sibling list items have different indentation; nest the item beneath its parent list item')
+          d.fallback('Flattened sibling list items with different indentation into one list.', item)
         }
-        const children = exportRows(item.children, level, true)
+        const children = exportRows(item.children, parentLevel + item.indent, d, true)
         if (item.content.length) children.unshift(paragraph(item))
         items.push({
           type: 'listItem',
@@ -74,7 +94,7 @@ function exportRows(rows: OutlineRow[], parentLevel: number, insideList = false)
         lang: row.attributes['md-code-language'] ?? null,
         meta: row.attributes['md-code-meta'] ?? null
       })
-      blocks.push(...exportRows(last.children, level, insideList))
+      blocks.push(...exportRows(last.children, level, d, insideList))
       continue
     }
     if (row.type === 'quote') {
@@ -82,7 +102,7 @@ function exportRows(rows: OutlineRow[], parentLevel: number, insideList = false)
       do {
         const quoted = rows[index++]
         if (quoted.content.length) children.push(paragraph(quoted))
-        children.push(...exportRows(quoted.children, level, insideList))
+        children.push(...exportRows(quoted.children, level, d, insideList))
       } while (index < rows.length && rows[index].type === 'quote' &&
         rows[index].indent === row.indent)
       blocks.push({ type: 'blockquote', children })
@@ -90,40 +110,62 @@ function exportRows(rows: OutlineRow[], parentLevel: number, insideList = false)
     }
     index++
     if (row.type === 'heading') {
-      if (level > 6) failAtRow(row, `Heading level ${level} exceeds Markdown's six levels`)
-      if (row.attributes['md-html'] === 'heading') {
-        const source = rowText(row)
-        if (htmlHeadingLevel(source) === undefined) failAtRow(row, 'Expected one complete HTML heading, such as <h1>Title</h1>')
+      const html = row.attributes['md-html'] === 'heading'
+      const source = rowText(row)
+      if (html && htmlHeadingLevel(source) === undefined) {
+        d.fallback('Exported an HTML heading row that is no longer one complete HTML heading as literal HTML.', row)
+        blocks.push({ type: 'html', value: source })
+      } else if (level > 6 && html) {
+        d.fallback('Wrote HTML headings deeper than <h6> as <h6>.', row)
+        blocks.push({ type: 'html', value: setHTMLHeadingLevel(source, 6) })
+      } else if (level > 6) {
+        blocks.push({ type: 'html', value: `${'#'.repeat(level)} ${inlineMarkdown(row.content)}`.trimEnd() })
+      } else if (html) {
         blocks.push({ type: 'html', value: setHTMLHeadingLevel(source, level) })
       } else {
         blocks.push({ type: 'heading', depth: level as Heading['depth'], children: row.content })
       }
+    } else if (row.type === 'note') {
+      if (row.content.length) blocks.push({ type: 'html', value: `<!-- ${inlineMarkdown(row.content).replace(/--+>/g, match => `${match.slice(0, -1)}&gt;`)} -->` })
     } else if (row.type === 'hr') {
-      if (rowText(row).trim()) failAtRow(row, 'A horizontal-rule row contains text that Markdown cannot preserve')
+      if (rowText(row).trim()) blocks.push(paragraph(row))
       blocks.push({ type: 'thematicBreak' })
     } else if (row.content.length) {
       blocks.push(paragraph(row))
     }
-    blocks.push(...exportRows(row.children, level, insideList))
+    blocks.push(...exportRows(row.children, level, d, insideList))
   }
   return blocks
 }
 
-export function writeMarkdown(rows: OutlineRow[]): string {
-  const tree: Root = { type: 'root', children: exportRows(rows, 0) }
+export function writeMarkdown(rows: OutlineRow[], d = new Diagnostics()): string {
+  const tree: Root = { type: 'root', children: exportRows(rows, 0, d) }
   const markdown = toMarkdown(tree, {
     extensions: [gfmToMarkdown()],
     bullet: '-', emphasis: '*', strong: '*', fences: true,
     listItemIndent: 'one', incrementListMarker: true, rule: '-', ruleRepetition: 3
   })
-  validateMarkdownOutput(tree, markdown)
+  if (!validateMarkdownOutput(tree, markdown)) {
+    d.fallback('The Markdown may not exactly match the Bike formatting. This is a converter bug; please report the document.')
+  }
   return markdown
 }
 
-export function parseMarkdown(source: string): OutlineRow[] {
+export function parseMarkdown(source: string, d = new Diagnostics()): OutlineRow[] {
   const tree = fromMarkdown(source, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] })
   const definitions = collectDefinitions(tree)
   let codeBlockNumber = 0
+
+  /** The node's original Markdown, without container prefixes such as list indentation or "> ". */
+  function sourceOf(node: Nodes): string {
+    const start = node.position?.start.offset
+    const end = node.position?.end.offset
+    if (start === undefined || end === undefined) return ''
+    const lineStart = source.lastIndexOf('\n', start - 1) + 1
+    const prefix = source.slice(lineStart, start)
+    return source.slice(start, end).split('\n').map((line, index) =>
+      index && line.startsWith(prefix) ? line.slice(prefix.length) : index && prefix.trim() && line.startsWith(prefix.trimEnd()) ? line.slice(prefix.trimEnd().length) : line).join('\n')
+  }
 
   function inline(nodes: PhrasingContent[]): PhrasingContent[] {
     return nodes.map(node => {
@@ -137,15 +179,17 @@ export function parseMarkdown(source: string): OutlineRow[] {
         case 'link': return { type: 'link', url: node.url, title: node.title ?? null, children: inline(node.children) }
         case 'linkReference': {
           const definition = definitions.get(node.identifier.toUpperCase())
-          if (!definition) throw new ConversionError(`Missing link definition: ${node.identifier}`)
+          if (!definition) return { type: 'html', value: sourceOf(node) }
           return { type: 'link', url: definition.url, title: definition.title, children: inline(node.children) }
         }
         case 'imageReference': {
           const definition = definitions.get(node.identifier.toUpperCase())
-          if (!definition) throw new ConversionError(`Missing image definition: ${node.identifier}`)
+          if (!definition) return { type: 'html', value: sourceOf(node) }
           return { type: 'image', url: definition.url, alt: node.alt ?? '', title: definition.title ?? null }
         }
-        default: throw unsupported(node)
+        default:
+          d.fallback(`Kept a Markdown ${node.type} as literal Markdown text.`)
+          return { type: 'html', value: sourceOf(node) }
       }
     })
   }
@@ -155,18 +199,20 @@ export function parseMarkdown(source: string): OutlineRow[] {
     const headings: { row: OutlineRow; level: number }[] = []
     for (const block of blocks) {
       if (block.type === 'definition') continue
-      const depth = block.type === 'heading' ? block.depth : block.type === 'html' ? htmlHeadingLevel(block.value) : undefined
-      if (depth !== undefined && (block.type === 'heading' || block.type === 'html')) {
+      const sourceDepth = block.type === 'heading' ? block.depth
+        : block.type === 'html' ? htmlHeadingLevel(block.value) : deepHeadingDepth(block)
+      if (sourceDepth !== undefined && (block.type === 'heading' || block.type === 'html' || block.type === 'paragraph')) {
+        let depth = sourceDepth
         while (headings.length && headings.at(-1)!.level >= depth) headings.pop()
         const parent = headings.at(-1)
         const parentLevel = parent?.level ?? baseLevel
-        if (parentLevel === 0 && depth !== 1) {
-          throw new ConversionError(`Heading level ${depth} at line ${block.position?.start.line ?? '?'} has no parent heading. Start with # or a standalone <h1>...</h1> block; Bike cannot preserve extra indentation on top-level rows.`)
-        }
         if (depth <= parentLevel) {
-          throw new ConversionError(`Heading level ${depth} at line ${block.position?.start.line ?? '?'} cannot fit inside a container at outline level ${parentLevel}.`)
+          d.fallback(`Nested a level ${depth} heading one level inside its list item or quote.`)
+          depth = parentLevel + 1
         }
-        const row = makeRow('heading', block.type === 'html' ? [{ type: 'text', value: block.value }] : inline(block.children))
+        const content = block.type === 'html' ? [{ type: 'text', value: block.value } as const]
+          : block.type === 'paragraph' ? inline(withoutDeepHeadingMarker(block.children)) : inline(block.children)
+        const row = makeRow('heading', content)
         if (block.type === 'html') row.attributes['md-html'] = 'heading'
         row.indent = depth - parentLevel
         ;(parent?.row.children ?? roots).push(row)
@@ -182,6 +228,11 @@ export function parseMarkdown(source: string): OutlineRow[] {
   function importBlock(block: RootContent, parentLevel: number): OutlineRow[] {
     switch (block.type) {
       case 'html': {
+        const note = block.value.trim().match(noteComment)
+        const parsed = note && fromMarkdown(note[1].trim(), { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] }).children
+        if (parsed && (parsed.length === 0 || (parsed.length === 1 && parsed[0].type === 'paragraph'))) {
+          return [makeRow('note', parsed[0]?.type === 'paragraph' ? inline(parsed[0].children) : [])]
+        }
         const row = makeRow('body', [{ type: 'text', value: block.value }])
         row.attributes['md-html'] = 'block'
         return [row]
@@ -218,15 +269,23 @@ export function parseMarkdown(source: string): OutlineRow[] {
         row.children = sections(block.children.slice(first?.type === 'paragraph' ? 1 : 0), parentLevel + 1)
         return [row]
       }
-      default: throw unsupported(block)
+      default: {
+        d.fallback(`Kept a Markdown ${block.type} as literal Markdown text.`)
+        const row = makeRow('body', [{ type: 'text', value: sourceOf(block) }])
+        row.attributes['md-html'] = 'block'
+        return [row]
+      }
     }
   }
 
   return sections(tree.children, 0)
 }
 
-function unsupported(node: { type: string; position?: { start: { line: number } } }): ConversionError {
-  return new ConversionError(`Unsupported Markdown ${node.type}${node.position ? ` at line ${node.position.start.line}` : ''}.`)
+function withoutDeepHeadingMarker(nodes: PhrasingContent[]): PhrasingContent[] {
+  const [first, ...rest] = nodes
+  if (first?.type !== 'text') return nodes
+  const value = first.value.replace(deepHeading, '')
+  return value ? [{ ...first, value }, ...rest] : rest
 }
 
 function collectDefinitions(root: Root): Map<string, Definition> {

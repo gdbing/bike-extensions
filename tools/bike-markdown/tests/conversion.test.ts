@@ -4,7 +4,7 @@ import test from 'node:test'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import { gfmFromMarkdown } from 'mdast-util-gfm'
 import { gfm } from 'micromark-extension-gfm'
-import { bikeToMarkdown, markdownToBike, parseBike, parseMarkdown, writeBike, writeMarkdown } from '../index.js'
+import { bikeToMarkdown, Diagnostics, markdownToBike, parseBike, parseMarkdown, writeBike, writeMarkdown } from '../index.js'
 
 function bike(rows: string): string {
   return `<?xml version="1.0"?><html><head/><body><ul>${rows}</ul></body></html>`
@@ -19,8 +19,9 @@ function markdownTree(markdown: string): unknown {
   return JSON.parse(JSON.stringify(tree, (key, value) => key === 'position' ? undefined : value))
 }
 
+/** Converts with strict mode on, so any fallback or failed output check fails the test. */
 function assertMarkdownRoundTrip(markdown: string): void {
-  const converted = bikeToMarkdown(markdownToBike(markdown))
+  const converted = bikeToMarkdown(markdownToBike(markdown, { strict: true }), { strict: true })
   assert.deepEqual(markdownTree(converted), markdownTree(markdown), converted)
 }
 
@@ -56,7 +57,8 @@ test('HTML headings follow outline indentation on export', () => {
   rows[0].children[0].indent = 2
   assert.equal(writeMarkdown(rows), '# Parent\n\n<h3 align="center">Child</h3>\n')
   rows[0].children[0].content = [{ type: 'text', value: '<h2>Broken</h3>' }]
-  assert.throws(() => writeMarkdown(rows), /complete HTML heading/)
+  assert.equal(writeMarkdown(rows), '# Parent\n\n<h2>Broken</h3>\n')
+  assert.throws(() => writeMarkdown(rows, new Diagnostics({ strict: true })), /complete HTML heading/)
 })
 
 test('HTML heading recognition leaves compound and wrapped HTML blocks literal', () => {
@@ -69,12 +71,30 @@ test('HTML heading recognition leaves compound and wrapped HTML blocks literal',
   assertMarkdownRoundTrip('# \\<h1>Literal text\\</h1>\n')
 })
 
-test('outermost headings must start at level one', () => {
-  for (const source of ['## Missing parent', 'Preface\n\n### Missing parent', '<h2>Missing parent</h2>', 'Missing parent\n--------------']) {
-    assert.throws(() => markdownToBike(source), /has no parent heading/)
+test('outermost headings may start below level one using top-level indentation', () => {
+  const native = markdownToBike('## First\n\n#### Deeper\n\n## Second\n', { strict: true })
+  assert.match(native, /<li data-type="heading" data-indent="2">\s*<p>First<\/p>/)
+  for (const source of ['## Missing parent\n', 'Preface\n\n### Missing parent\n', '<h2>Missing parent</h2>\n', '## A\n\n### B\n\n## C\n']) {
+    assertMarkdownRoundTrip(source)
   }
   assertMarkdownRoundTrip('No headings are required.\n')
   assertMarkdownRoundTrip('# First\n\n### Skipped level\n\n# Second\n')
+})
+
+test('headings deeper than six levels keep adding #s', () => {
+  assert.equal(bikeToMarkdown(bike(row('Too <em>deep</em>', 'heading', '', 'data-indent="7"')), { strict: true }), '####### Too *deep*\n')
+  const native = markdownToBike('# One\n\n######## Eight\n\nBody\n', { strict: true })
+  assert.match(native, /<li data-type="heading" data-indent="7">\s*<p>Eight<\/p>/)
+  assertMarkdownRoundTrip('# One\n\n######## Eight\n\nBody\n')
+  assertMarkdownRoundTrip('Paragraph with ####### inside.\n')
+})
+
+test('Note rows are HTML comments', () => {
+  assert.equal(bikeToMarkdown(bike(row('A <strong>note</strong> --> here', 'note')), { strict: true }), '<!-- A **note** --&gt; here -->\n')
+  const native = markdownToBike('Text\n\n<!-- A **note** -->\n', { strict: true })
+  assert.match(native, /<li data-type="note">\s*<p>A <strong>note<\/strong><\/p>/)
+  assertMarkdownRoundTrip('Text\n\n<!-- A **note** -->\n\n- Item\n\n  <!-- In a list -->\n')
+  assertMarkdownRoundTrip('<!-- multi\nline -->\n')
 })
 
 test('body nesting produces separate paragraphs and never implicit bullets', () => {
@@ -140,16 +160,52 @@ test('horizontal rules and blank organizational rows', () => {
   assert.equal(bikeToMarkdown(bike('')).trim(), '')
 })
 
-test('unsupported content is rejected with actionable errors', () => {
-  assert.throws(() => bikeToMarkdown(bike(row('Too deep', 'heading', '', 'data-indent="7"'))), /Heading level 7/)
-  assert.throws(() => bikeToMarkdown(bike(row('<mark>highlight</mark>'))), /<mark>/)
-  assert.throws(() => bikeToMarkdown(bike(row('<code/>'))), /Empty inline code/)
-  assert.throws(() => bikeToMarkdown(bike(row('Note', 'note'))), /row type: note/)
-  assert.throws(() => bikeToMarkdown(bike(row('Invalid', 'heading', '', 'data-indent="0"'))), /Invalid Bike indentation/)
-  assert.throws(() => markdownToBike('| A | B |\n|---|---|\n| C | D |'), /table.*line 1/)
-  assert.throws(() => markdownToBike('Note[^a]\n\n[^a]: Footnote'), /footnote/)
-  assert.throws(() => markdownToBike('> # Heading'), /cannot fit inside a container/)
-  assert.throws(() => bikeToMarkdown('<html><body>Not an outline</body></html>'), /outside a Bike paragraph/)
+test('unsupported span attributes are dropped with a warning, keeping their text', () => {
+  const warnings: string[] = []
+  const source = bike(row('A <span data-x="1"><strong>bold</strong> word</span> and <span data-x="2" color="red">more</span>.'))
+  assert.equal(bikeToMarkdown(source, { warn: message => warnings.push(message) }), 'A **bold** word and more.\n')
+  assert.deepEqual(warnings, [
+    'Dropped Bike text attribute "data-x", which has no Markdown equivalent; kept its text. (2 times)',
+    'Dropped Bike text attribute "color", which has no Markdown equivalent; kept its text.'
+  ])
+  assert.equal(bikeToMarkdown(bike(row('<span md-image="true" data-x="1">![Alt](a.png)</span>'))), '![Alt](a.png)\n')
+  assert.equal(bikeToMarkdown(bike(row('<span title="Orphan">text</span>'))), 'text\n')
+  assert.throws(() => bikeToMarkdown(source, { strict: true }), /Dropped Bike text attribute "data-x"/)
+})
+
+test('content Markdown cannot represent falls back instead of failing', () => {
+  const cases: [string, string][] = [
+    [bike(row('<mark>highlight <strong>bold</strong></mark>')), '<mark>highlight **bold**</mark>\n'],
+    [bike(row('a<code/>b')), 'ab\n'],
+    [bike(row('<code>x <strong>y</strong></code>')), '`x y`\n'],
+    [bike(row('Unknown', 'future-type')), 'Unknown\n'],
+    [bike(row('Invalid', 'heading', '', 'data-indent="0"')), '# Invalid\n'],
+    [bike(row('Rule text', 'hr')), 'Rule text\n\n---\n'],
+    [bike(row('<a>no destination</a>')), 'no destination\n'],
+    [bike(row('<u>under</u>lined')), 'underlined\n'],
+    [bike(row('Item', 'unordered', row('Skipped', 'unordered', '', 'data-indent="2"'))), '- Item\n  - Skipped\n'],
+    [bike(row('A', 'unordered') + row('B', 'unordered', '', 'data-indent="2"')), '- A\n- B\n'],
+    [bike(row('One', 'ordered', '', 'data-md-list-start="x"')), '1. One\n'],
+    ['<html><body>Stray <ul><li><p>Text</p><p>More</p></li></ul></body></html>', 'Text\\\nMore\n'],
+    ['Not an outline', '']
+  ]
+  for (const [source, expected] of cases) {
+    const warnings: string[] = []
+    assert.equal(bikeToMarkdown(source, { warn: message => warnings.push(message) }).trim(), expected.trim(), source)
+    if (!/<mark>|<code\/>|"hr"/.test(source)) {
+      assert.ok(warnings.length, `expected a warning for ${source}`)
+      assert.throws(() => bikeToMarkdown(source, { strict: true }), Error, source)
+    }
+  }
+  const table = '| A | B |\n| --- | --- |\n| C | D |\n'
+  assert.match(markdownToBike(table), /<li data-md-html="block">/)
+  assert.equal(bikeToMarkdown(markdownToBike(table)), table)
+  assert.equal(bikeToMarkdown(markdownToBike('Note[^a].\n\n[^a]: Footnote\n')), 'Note[^a].\n\n[^a]: Footnote\n')
+  assert.equal(bikeToMarkdown(markdownToBike('- Item\n\n  | A |\n  | - |\n  | B |\n')), '- Item\n\n  | A |\n  | - |\n  | B |\n')
+  assert.equal(bikeToMarkdown(markdownToBike('> # Heading\n')), '> ## Heading\n')
+  assert.equal(bikeToMarkdown(markdownToBike('> ## Heading\n', { strict: true }), { strict: true }), '> ## Heading\n')
+  assert.throws(() => markdownToBike(table, { strict: true }), /table/)
+  assert.throws(() => markdownToBike('> # Heading', { strict: true }), /Nested a level 1 heading/)
 })
 
 test('inline HTML stays literal in Bike and is emitted verbatim as Markdown HTML', () => {
@@ -193,7 +249,8 @@ test('Markdown images remain editable syntax in Bike and survive export', () => 
   assertMarkdownRoundTrip('Literal \\![escaped](image.png) and `![code](image.png)`.\n')
   const edited = native.replace('screenshot.png', 'edited.png')
   assert.equal(bikeToMarkdown(edited), '![Screenshot](.github/images/edited.png)\n')
-  assert.throws(() => bikeToMarkdown(native.replace('![Screenshot]', 'Screenshot')), /no longer valid Markdown image syntax/)
+  assert.equal(bikeToMarkdown(native.replace('![Screenshot]', 'Screenshot')), 'Screenshot(.github/images/screenshot.png)\n')
+  assert.throws(() => bikeToMarkdown(native.replace('![Screenshot]', 'Screenshot'), { strict: true }), /no longer valid/)
 })
 
 test('reference images resolve to inline syntax with their title preserved', () => {
@@ -209,7 +266,7 @@ test('native serialization preserves structure and escapes attributes', () => {
 test('representative fixture has stable canonical Markdown', () => {
   const markdown = readFileSync('tools/bike-markdown/tests/fixtures/writing.md', 'utf8')
   const native = readFileSync('tools/bike-markdown/tests/fixtures/writing.bike', 'utf8')
-  assert.equal(bikeToMarkdown(native), markdown)
+  assert.equal(bikeToMarkdown(native, { strict: true }), markdown)
   assertMarkdownRoundTrip(markdown)
   assert.equal(writeMarkdown(parseBike(markdownToBike(markdown))), markdown)
 })

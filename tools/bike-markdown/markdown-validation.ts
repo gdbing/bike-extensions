@@ -1,8 +1,7 @@
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import { gfmFromMarkdown } from 'mdast-util-gfm'
 import { gfm } from 'micromark-extension-gfm'
-import type { Nodes, PhrasingContent, Root } from 'mdast'
-import { ConversionError } from './model.js'
+import type { Nodes, PhrasingContent, Root, RootContent } from 'mdast'
 
 interface TextRun { value: string; formatting: string[] }
 
@@ -19,8 +18,10 @@ function textRuns(nodes: PhrasingContent[], formatting: string[] = []): TextRun[
     } else if ('children' in node) {
       const mark = node.type === 'link' ? JSON.stringify(['link', node.url, node.title ?? null]) : node.type
       runs.push(...textRuns(node.children, [...new Set([...formatting, mark])]))
+    } else if (node.type === 'footnoteReference') {
+      runs.push({ value: `[^${node.label ?? node.identifier}]`, formatting: [...formatting, 'html'].sort() })
     } else {
-      throw new ConversionError(`Unsupported Markdown inline content: ${node.type}`)
+      runs.push({ value: JSON.stringify(node), formatting: [...formatting, node.type].sort() })
     }
   }
   const merged: TextRun[] = []
@@ -38,10 +39,10 @@ function semanticContent(node: Nodes): unknown {
     case 'paragraph': case 'heading':
       return [node.type, node.type === 'heading' ? node.depth : null, textRuns(node.children)]
     case 'code': return [node.type, node.value, node.lang ?? null, node.meta ?? null]
-    case 'html': return [node.type, node.value]
+    case 'html': return [node.type, node.value.trim()]
     case 'list': return [node.type, node.ordered ?? false, node.ordered ? node.start ?? 1 : null, node.children.map(semanticContent)]
-    case 'listItem': return [node.type, node.checked ?? null, node.children.map(semanticContent)]
-    case 'root': case 'blockquote': return [node.type, node.children.filter(child =>
+    case 'listItem': return [node.type, node.checked ?? null, blocks(node.children).map(semanticContent)]
+    case 'root': case 'blockquote': return [node.type, blocks(node.children).filter(child =>
       child.type !== 'paragraph' || textRuns(child.children).some(run => run.value.trim())
     ).map(semanticContent)]
     case 'thematicBreak': return [node.type]
@@ -49,10 +50,15 @@ function semanticContent(node: Nodes): unknown {
   }
 }
 
-/** Reject serializer edge cases that would turn rich text into different Markdown content. */
-export function validateMarkdownOutput(expected: Root, markdown: string): void {
+/** Literal Markdown kept in an HTML node (tables, footnotes) compares as what it parses to. */
+function blocks(children: RootContent[]): RootContent[] {
+  return children.flatMap(child => child.type === 'html'
+    ? fromMarkdown(child.value, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] }).children
+    : [child])
+}
+
+/** Detect serializer edge cases that would turn rich text into different Markdown content. */
+export function validateMarkdownOutput(expected: Root, markdown: string): boolean {
   const actual = fromMarkdown(markdown, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] })
-  if (JSON.stringify(semanticContent(expected)) !== JSON.stringify(semanticContent(actual))) {
-    throw new ConversionError('This combination of formatting or block boundaries cannot be represented faithfully in Markdown. Simplify the formatting or separate adjacent blocks with a paragraph.')
-  }
+  return JSON.stringify(semanticContent(expected)) === JSON.stringify(semanticContent(actual))
 }
