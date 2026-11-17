@@ -238,6 +238,14 @@ The server is intentionally local-only: its configured host must be `127.0.0.1` 
 
 Failures appear in Bike's editor status bar. Detailed diagnostics remain available in Bike Logs.
 
+After each successful query, Bike Logs gets one usage line, for example:
+
+```
+LLM Chat: Usage provider=anthropic model=claude-sonnet-5 input=12345 uncachedInput=345 cacheRead=10000 cacheWrite=2000 output=500
+```
+
+`input` is the total prompt size including cached tokens. Fields a provider doesn't report are left out: OpenAI and Codex report cache reads but not cache writes, and reasoning tokens appear only when the provider counts them separately.
+
 The provider connection is streamed on the server side, while the extension fetches chunks by polling `GET /chunks/{sessionId}`.
 This polling design exists because the Bike extension runtime did not expose `ReadableStream` support for incremental HTTP response consumption.
 

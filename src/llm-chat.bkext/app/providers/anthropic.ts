@@ -2,6 +2,7 @@ import type { ModelDefinition, ProviderName } from '../config'
 import { getChatEndpoint, getChunksEndpoint, getConfig, getHealthEndpoint } from '../config'
 import { readProviderApiKey } from '../api-keys'
 import { Message } from './types'
+import { formatUsageLog } from '../usage'
 
 export class HttpError extends Error {
   constructor(
@@ -128,7 +129,7 @@ export async function* streamCompletion(
       throw await buildHttpError(pollResponse)
     }
 
-    const { chunks, done, error } = await pollResponse.json()
+    const { chunks, done, error, usage } = await pollResponse.json()
 
     if (error) {
       throw new Error(error)
@@ -139,6 +140,7 @@ export async function* streamCompletion(
     }
 
     if (done) {
+      console.log(formatUsageLog(usage, provider, model))
       break
     }
   }

@@ -37,6 +37,7 @@ async function main(): Promise<void> {
   await import('./markdown-line.test')
   await import('./response-inserter.test')
   await import('./system-message.test')
+  await import('./usage.test')
 
   await runTests()
 }
