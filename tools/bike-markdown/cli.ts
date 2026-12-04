@@ -6,14 +6,17 @@ import { bikeToMarkdown, ConversionError, markdownToBike } from './index.js'
 const help = `Convert native Bike documents and ordinary Markdown.
 
 Usage:
-  npm run convert -- to-md input.bike [-o output.md] [--force] [--strict]
-  npm run convert -- to-bike input.md [-o output.bike] [--force] [--strict]
+  npm run convert -- to-md input.bike [-o output.md] [--structured] [--force] [--strict]
+  npm run convert -- to-bike input.md [-o output.bike] [--structured] [--force] [--strict]
 
 Without -o, writes to standard output. Use "-" as the input for standard input.
 Existing output files are protected unless --force is given.
 Content the other format cannot represent falls back to the closest
 equivalent, with a warning on standard error. Add --strict to fail instead.
 The input file itself is never overwritten.
+
+--structured keeps Bike's outline instead of mapping indentation to headings:
+one line per row, one tab per level, row attributes as {key=value}.
 `
 
 let strict = false
@@ -25,6 +28,7 @@ async function main(): Promise<void> {
       output: { type: 'string', short: 'o' },
       force: { type: 'boolean', default: false },
       strict: { type: 'boolean', default: false },
+      structured: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h' }
     }
   })
@@ -49,8 +53,8 @@ async function main(): Promise<void> {
   const warn = (message: string) => process.stderr.write(`bike-markdown: warning: ${message}\n`)
   strict = values.strict
   const result = direction === 'to-md'
-    ? bikeToMarkdown(source, { strict: values.strict, warn })
-    : markdownToBike(source, { strict: values.strict, warn })
+    ? bikeToMarkdown(source, { strict: values.strict, structured: values.structured, warn })
+    : markdownToBike(source, { strict: values.strict, structured: values.structured, warn })
   if (values.output) await writeFile(values.output, result, { encoding: 'utf8', flag: values.force ? 'w' : 'wx' })
   else process.stdout.write(result)
 }

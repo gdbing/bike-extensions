@@ -1,38 +1,71 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <html>
-  <head><meta charset="utf-8"/></head>
+  <head>
+    <meta charset="utf-8"/>
+  </head>
   <body>
-    <ul>
+    <ul id="6CbU6MG0bJcYKFLJqNLD2">
       <li data-type="heading">
         <p>A writing outline</p>
         <ul>
-          <li><p>A paragraph with <em>italic</em>, <strong>bold</strong>, <code>code</code>, and a <a href="https://bikeguide.hogbaysoftware.com">link</a>.</p></li>
+          <li>
+            <p>A paragraph with <em>italic</em>, <strong>bold</strong>, <code>code</code>, and a <a href="https://bikeguide.hogbaysoftware.com">link</a>.</p>
+          </li>
           <li data-type="heading" data-indent="2">
             <p>A skipped heading level</p>
             <ul>
-              <li><p>Content belongs beneath its heading by convention.</p></li>
+              <li>
+                <p>Content belongs beneath its heading by convention.</p>
+              </li>
               <li data-type="unordered">
                 <p>First point</p>
                 <ul>
-                  <li><p>A continuation paragraph.</p></li>
-                  <li data-type="unordered"><p>A nested point</p></li>
+                  <li>
+                    <p>A continuation paragraph.</p>
+                  </li>
+                  <li data-type="unordered">
+                    <p>A nested point</p>
+                  </li>
                 </ul>
               </li>
-              <li data-type="unordered"><p>Second point</p></li>
+              <li data-type="unordered">
+                <p>Second point</p>
+              </li>
               <li data-type="quote">
                 <p>A quotation.</p>
-                <ul><li data-type="quote"><p>A nested quotation.</p></li></ul>
+                <ul>
+                  <li data-type="quote">
+                    <p>A nested quotation.</p>
+                  </li>
+                </ul>
               </li>
-              <li data-type="code" data-md-code-language="js"><p>const message = &quot;hello&quot;</p></li>
-              <li data-type="code" data-md-code-language="js"><p></p></li>
-              <li data-type="code" data-md-code-language="js"><p>console.log(message)</p></li>
-              <li data-type="task"><p>To do</p></li>
-              <li data-type="task" data-done="true"><p>Finished</p></li>
+              <li data-type="code" data-md-code-language="js">
+                <p>const message = &quot;hello&quot;</p>
+              </li>
+              <li data-type="code" data-md-code-language="js">
+                <p/>
+              </li>
+              <li data-type="code" data-md-code-language="js">
+                <p>console.log(message)</p>
+              </li>
+              <li data-type="task">
+                <p>To do</p>
+              </li>
+              <li data-type="task" data-status="done">
+                <p>Finished</p>
+              </li>
             </ul>
           </li>
         </ul>
       </li>
-      <li data-type="heading"><p>Conclusion</p><ul><li><p>Final paragraph.</p></li></ul></li>
+      <li data-type="heading">
+        <p>Conclusion</p>
+        <ul>
+          <li>
+            <p>Final paragraph.</p>
+          </li>
+        </ul>
+      </li>
     </ul>
   </body>
 </html>

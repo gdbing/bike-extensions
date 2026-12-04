@@ -41,6 +41,11 @@ export interface ConvertOptions {
   strict?: boolean
   /** Receives one message per kind of fallback, after conversion. */
   warn?: (message: string) => void
+  /**
+   * Structured Markdown: one line per Bike row, one tab per level of indentation, row attributes as
+   * a trailing Pandoc-style `{key=value}` block. Preserves Bike's outline instead of mapping it to heading depth.
+   */
+  structured?: boolean
 }
 
 /** Collects best-effort fallbacks so conversion can continue instead of failing. */

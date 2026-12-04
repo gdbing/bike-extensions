@@ -270,3 +270,45 @@ test('representative fixture has stable canonical Markdown', () => {
   assertMarkdownRoundTrip(markdown)
   assert.equal(writeMarkdown(parseBike(markdownToBike(markdown))), markdown)
 })
+
+test('tasks follow the current Bike @status spec', () => {
+  assert.equal(bikeToMarkdown(bike(row('Done', 'task', '', 'data-status="done"')), { strict: true }), '- [x] Done\n')
+  for (const status of ['todo', 'started', 'canceled']) {
+    assert.equal(bikeToMarkdown(bike(row('Open', 'task', '', `data-status="${status}"`))), '- [ ] Open\n')
+  }
+  // Pre-@status documents marked completion with data-done.
+  assert.equal(bikeToMarkdown(bike(row('Legacy', 'task', '', 'data-done="2024-05-01T10:00:00Z"'))), '- [x] Legacy\n')
+  const native = markdownToBike('- [x] Done\n- [ ] Todo\n', { strict: true })
+  assert.match(native, /<li data-type="task" data-status="done">\s*<p>Done<\/p>/)
+  assert.doesNotMatch(native, /data-done/)
+  assert.match(native, /<li data-type="task">\s*<p>Todo<\/p>/)
+  assertMarkdownRoundTrip('- [x] Done\n- [ ] Todo\n')
+})
+
+test('documents re-saved by current Bike convert without fallbacks', () => {
+  const source = `<?xml version="1.0" encoding="UTF-8"?>
+<html>
+  <head>
+    <meta charset="utf-8"/>
+    <script id="outline-metadata" type="text/json">{"ignore-words":["Bike"]}</script>
+  </head>
+  <body>
+    <ul id="c43J5daN">
+      <li id="aR3" data-type="heading" data-created="2026-12-01T10:00:00Z" data-modified="2026-12-02T10:00:00Z">
+        <p>Project Notes</p>
+        <ul>
+          <li id="bX7">
+            <p/>
+          </li>
+          <li id="cT2" data-type="task" data-status="started">
+            <p>A task in progress</p>
+          </li>
+        </ul>
+      </li>
+    </ul>
+  </body>
+</html>`
+  assert.equal(bikeToMarkdown(source, { strict: true }), '# Project Notes\n\n- [ ] A task in progress\n')
+  const fixture = readFileSync('tools/bike-markdown/tests/fixtures/writing.bike', 'utf8')
+  assert.doesNotThrow(() => parseBike(fixture, new Diagnostics({ strict: true })))
+})

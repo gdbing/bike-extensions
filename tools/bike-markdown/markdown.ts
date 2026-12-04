@@ -72,7 +72,7 @@ function exportRows(rows: OutlineRow[], parentLevel: number, d: Diagnostics, ins
         if (item.content.length) children.unshift(paragraph(item))
         items.push({
           type: 'listItem',
-          checked: item.type === 'task' ? Object.hasOwn(item.attributes, 'done') : null,
+          checked: item.type === 'task' ? item.attributes.status === 'done' : null,
           spread: item.attributes['md-list-spread'] === 'true' || children.filter(child => child.type === 'paragraph').length > 1,
           children
         })
@@ -254,7 +254,7 @@ export function parseMarkdown(source: string, d = new Diagnostics()): OutlineRow
         const checked = item.checked !== undefined && item.checked !== null
         const row = makeRow(checked ? 'task' : block.ordered ? 'ordered' : 'unordered',
           first?.type === 'paragraph' ? inline(first.children) : [])
-        if (item.checked) row.attributes.done = 'true'
+        if (item.checked) row.attributes.status = 'done'
         if (checked && block.ordered) row.attributes['md-ordered'] = 'true'
         if (index === 0 && block.ordered && block.start !== null && block.start !== undefined) {
           row.attributes['md-list-start'] = String(block.start)

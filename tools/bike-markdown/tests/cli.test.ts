@@ -70,3 +70,16 @@ test('CLI reports invalid arguments and offers help', () => {
   assert.equal(run(['unknown', '-']).status, 1)
   assert.equal(run(['to-md', '-', '--unknown']).status, 1)
 })
+
+test('CLI --structured converts in both directions and leaves the default mode alone', () => {
+  const markdown = '# Heading\n\tText\n\t- [x] Done\n'
+  const native = run(['to-bike', '--structured', '-'], markdown)
+  assert.equal(native.status, 0, native.stderr)
+  assert.match(native.stdout, /data-status="done"/)
+  const structured = run(['to-md', '--structured', '-'], native.stdout)
+  assert.equal(structured.status, 0, structured.stderr)
+  assert.equal(structured.stdout, markdown)
+  const ordinary = run(['to-md', '-'], native.stdout)
+  assert.equal(ordinary.status, 0, ordinary.stderr)
+  assert.equal(ordinary.stdout, '# Heading\n\nText\n\n- [x] Done\n')
+})

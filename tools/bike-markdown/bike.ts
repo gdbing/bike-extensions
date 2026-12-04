@@ -66,6 +66,11 @@ function parseList(list: Element, diagnostics: Diagnostics): OutlineRow[] {
         row.attributes[key.slice(5)] = value
       }
     }
+    if (row.attributes.done !== undefined) {
+      // Bike 2 replaced the done attribute (which held a completion date) with status="done".
+      row.attributes.status ??= 'done'
+      delete row.attributes.done
+    }
     row.children = lists.flatMap(list => parseList(list, diagnostics))
     return [row]
   })

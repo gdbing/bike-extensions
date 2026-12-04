@@ -1,8 +1,9 @@
 # Bike ↔ Markdown
 
 A standalone converter between native `.bike` files and ordinary Markdown.
-It interprets outline indentation as heading depth. It does not use Bike's
-built-in Markdown or former `.bikemd` file conversion.
+By default it interprets outline indentation as heading depth; `--structured`
+keeps the outline's indentation instead. It does not use Bike's built-in
+Markdown or former `.bikemd` file conversion.
 
 The standalone tool lives under `tools/`, outside the extension build's `src/`
 search paths. Its Node-based tests must not be bundled into Bike extensions.
@@ -32,6 +33,41 @@ cat input.md | node out/bike-markdown/cli.js to-bike - > output.bike
 Shell redirection uses the shell's overwrite behavior. Prefer `-o` when you want
 the converter's overwrite protection.
 
+## Structured mode
+
+Add `--structured` (or `{ structured: true }` to the library functions) to keep
+Bike's outline as it is instead of turning it into an ordinary document:
+
+```sh
+npm run convert -- to-md input.bike --structured -o output.md
+npm run convert -- to-bike input.md --structured -o output.bike
+```
+
+- Each row is one line, and no blank lines are added between rows.
+- Rows are indented one tab per level of effective indentation, so a row with
+  `data-indent="2"` sits two tabs deeper than its parent. After an earlier
+  sibling, such a row also gets `{indent=2}`; otherwise it would read back as a
+  child of that sibling.
+- The row type is a prefix: `# ` heading (always one `#`), `- ` unordered,
+  `1. ` ordered, `- [ ] `/`- [x] ` task, `> ` quote, `<!-- … -->` note, `---`
+  rule. Body rows have no prefix. Inline formatting is ordinary Markdown.
+- Row attributes become a trailing Pandoc-style block, as in Bike's own
+  Markdown format: `Text {created=2026-12-01T10:00:00Z label="two words"}`.
+  `- [x]` already means `status=done`, so it needs no block. Text that ends
+  with something that looks like a block gets an empty `{}` after it.
+- Consecutive code rows sit inside a fence at their own indentation. The
+  fence carries the language and metadata; code lines are written verbatim.
+- A blank row is a line holding only its indentation tabs. If an editor strips
+  the tabs, a bare blank line takes the depth of the next non-blank line. A
+  blank row with children is written as `{}`.
+- Hard line breaks inside a row are written as `&#10;`.
+
+Import is lenient: space indentation counts four spaces per tab, unknown
+Pandoc `#id` and `.class` attributes are dropped, and unclosed fences are
+closed at the end, each with a warning. Structured mode round-trips every row,
+its type, indentation and attributes; like the default mode, it does not keep
+Bike row ids or document metadata.
+
 ## Conversion rules
 
 | Bike | Markdown |
@@ -44,7 +80,7 @@ the converter's overwrite protection.
 | Strong, emphasis, code, link | `**bold**`, `*italic*`, backticks, inline links |
 | Strikethrough | `~~text~~` |
 | Unordered / ordered rows | Dash / numbered list items |
-| Task row | `- [ ]` or `- [x]` |
+| Task row | `- [x]` for `status="done"`, otherwise `- [ ]`; older `data-done` documents read as done |
 | Quote row | Blockquote; child quote rows nest |
 | Consecutive sibling Code rows | One fenced code block; one line per row |
 | Horizontal rule | `---` |
@@ -133,7 +169,7 @@ the intended content. A mismatch is reported as a converter bug, but the
 output is still written.
 
 Pass `--strict` (or `{ strict: true }` to the library functions) to turn every
-fallback into an error. The tests use strict mode for round trips.
+fallback into an error, in either mode. The tests use strict mode for round trips.
 
 Bike row IDs, document metadata, arbitrary row attributes and editor state do
 not survive a Markdown round trip. Internal Bike links retain their literal
@@ -149,6 +185,8 @@ Bike-specific metadata.
 [`tests/fixtures/writing.bike`](tests/fixtures/writing.bike) and
 [`tests/fixtures/writing.md`](tests/fixtures/writing.md) are a corresponding
 example pair, covering skipped headings, rich text, lists, quotes and code.
+[`tests/fixtures/writing-structured.md`](tests/fixtures/writing-structured.md)
+is the same outline in structured mode.
 
 ```sh
 npm run test:bike-markdown
@@ -167,7 +205,8 @@ an alternative path as an argument if necessary.
 ## Shared library
 
 The library in `index.ts` exports `bikeToMarkdown` and `markdownToBike`, plus
-the individual parsers and writers. Its conversion code does not use Node's
+the individual parsers and writers (`parseStructured` and `writeStructured` for
+structured mode). Its conversion code does not use Node's
 filesystem or Bike APIs. A future Bike extension can adapt live rows to the
 same `OutlineRow` model without changing the conversion rules. Only the CLI
 and verification scripts require Node/macOS APIs.
